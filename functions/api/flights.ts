@@ -253,20 +253,37 @@ export const onRequestGet = async (context: { request: Request; env: Env }): Pro
     }
   };
 
-  const order: Array<'opensky' | 'adsblol'> =
-    want === 'adsblol' ? ['adsblol', 'opensky'] : ['opensky', 'adsblol'];
+  // 并行竞速，而不是串行回退。
+  //
+  // 串行的问题是冷的边缘节点上「首选上游必超时」时会白白吃满 6s 超时
+  // 才轮询到下一个——线上实测首请求 13.0s，而把 adsb.lol 提前后只要 2.0s。
+  // 两个上游本来就是同一类数据，先返回的那个即可用，没必要串行等待。
+  //
+  // 仍保留 want 参数用于诊断（?source=adsblol 时只跑 adsb.lol），
+  // 但不影响正常路径的并发行为。
+  const only = want === 'adsblol' ? (['adsblol'] as const) : null;
 
-  const key = new Request(`https://aeroflow.internal/flights?${order.join(',')}`, {
-    method: 'GET',
-  });
+  const key = new Request(`https://aeroflow.internal/flights?v2`, { method: 'GET' });
 
   return withCache(key.url, async () => {
-    for (const name of order) {
-      const r =
-        name === 'opensky'
-          ? await attempt('opensky', () => fromOpenSky(env))
-          : await attempt('adsblol', fromAdsbLol);
-      if (r) return json({ source: r.source, fetchedAt: Date.now(), states: r.states });
+    const racers = only
+      ? [attempt('adsblol', fromAdsbLol)]
+      : [
+          attempt('adsblol', fromAdsbLol),
+          attempt('opensky', () => fromOpenSky(env)),
+        ];
+
+    // 谁先成功用谁；失败的那个不会拖慢返回
+    const first = await Promise.any(
+      racers.map(async (p) => {
+        const r = await p;
+        if (!r) throw new Error('upstream returned no aircraft');
+        return r;
+      }),
+    ).catch(() => null);
+
+    if (first) {
+      return json({ source: first.source, fetchedAt: Date.now(), states: first.states });
     }
     return json(
       { source: 'unavailable', fetchedAt: Date.now(), states: [], errors },

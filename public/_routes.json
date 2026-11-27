@@ -1,0 +1,6 @@
+{
+  "$schema": "https://developers.cloudflare.com/pages/platform/functions/routing/",
+  "version": 1,
+  "include": ["/api/*"],
+  "exclude": []
+}

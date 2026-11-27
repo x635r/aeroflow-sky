@@ -1,0 +1,39 @@
+# Cloudflare Pages 响应头
+# ---------------------------------------------------------------------------
+# 之前没有任何 _headers，Pages 对**所有**资源都发
+#   Cache-Control: public, max-age=0, must-revalidate
+# 于是带内容哈希的 /assets/*.js 每次访问都要发一次条件请求重新验证，
+# 3.3MB 的风场 bin 更是每次都要重下（实测线上风场没有 gzip，全量传输）。
+#
+# 分成三类：
+#   1. /assets/*     内容哈希命名 → 永不变，一年强缓存
+#   2. /data/*.bin   文件名里带 cycle 与哈希 → 同样可以强缓存
+#   3. 其余（html / json 清单）→ 必须每次验证，否则更新发布后用户拿不到新版
+
+/assets/*
+  Cache-Control: public, max-age=31536000, immutable
+  X-Content-Type-Options: nosniff
+
+/data/*.bin
+  Cache-Control: public, max-age=31536000, immutable
+  X-Content-Type-Options: nosniff
+
+/data/wind-manifest.json
+  Cache-Control: public, max-age=0, must-revalidate
+  X-Content-Type-Options: nosniff
+
+/data/airports.json
+  Cache-Control: public, max-age=3600
+
+/data/routes.json
+  Cache-Control: public, max-age=3600
+
+/data/land-50m.json
+  Cache-Control: public, max-age=86400
+
+/*
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+  # 站点不嵌入任何第三方，也不希望被嵌入（避免点击劫持）
+  X-Frame-Options: SAMEORIGIN
+  Permissions-Policy: geolocation=(), microphone=(), camera=()

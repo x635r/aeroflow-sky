@@ -119,7 +119,9 @@ export function createAircraftLayer(): AircraftLayer {
         vec3 toCam = normalize(cameraPosition - worldPos);
         float facing = dot(normalize(worldPos), toCam);
         vFade = smoothstep(-0.05, 0.18, facing);
-        void(uTime);
+        // uTime 仅供将来做闪烁动画。GLSL 不能写 void(uTime) 去"使用"它
+        // （非法的类型构造，会让整个 vertex shader 编译失败，图层完全不渲染）。
+        // 未使用的 uniform 由链接器丢弃，无需处理。
       }
     `,
     fragmentShader: /* glsl */ `
@@ -170,7 +172,9 @@ export function createAircraftLayer(): AircraftLayer {
       if (outline < 0.5) discard;
 
         vec3 col = vColor;
-        float isCore = shape > 0.5;
+        // GLSL 里 bool 不能隐式转 float：必须用 step()。
+        // 直接赋 bool 会编译失败，连带整个片元着色器失效。
+        float isCore = step(0.5, shape);
         // 外圈用近黑，内芯用高度色
         if (isCore < 0.5) {
           col = vec3(0.02, 0.04, 0.06);
