@@ -30,7 +30,6 @@ import {
   initialBearing,
   rhumbLine,
   rhumbPath,
-  bearingToUV,
   normalizeLon,
   clamp,
   DEG,
@@ -717,4 +716,3 @@ export function probePoint(ctx: PlanContext, lat: number, lon: number) {
   };
 }
 
-export const _internal = { offsetPoint, integrateLegs, bearingToUV, slerp, toVec3, fromVec3, greatCircleDistance };

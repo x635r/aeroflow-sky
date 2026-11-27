@@ -8,7 +8,7 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "preview": "vite preview",
-    "typecheck": "tsc -b --noEmit false --emitDeclarationOnly false --pretty",
+    "typecheck": "tsc --noEmit -p tsconfig.json --pretty",
     "test": "vitest run",
     "bake:wind": "python scripts/bake_wind.py",
     "bake:data": "node scripts/bake_data.mjs"

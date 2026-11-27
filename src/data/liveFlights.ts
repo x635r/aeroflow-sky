@@ -16,10 +16,9 @@
 
 import type { WindField } from '../data/windField';
 import { sampleWind, pressureToLevelPos } from '../data/windField';
-import { aircraftById, type AircraftProfile, solveWindTriangle, msToKmh } from '../core/atmos';
+import { aircraftById, type AircraftProfile, solveWindTriangle } from '../core/atmos';
 import {
   initialBearing,
-  greatCircleDistance,
   toVec3,
   fromVec3,
   slerp,
@@ -324,4 +323,3 @@ export function typeLabel(t: string): string {
   return t || '未知';
 }
 
-export const _u = { greatCircleDistance, msToKmh };

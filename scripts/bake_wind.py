@@ -262,8 +262,12 @@ def ellrod_cat(uv: dict, lat: np.ndarray, levels: list[int]) -> dict:
 
     out = {}
     for level in lv:
+        # 纬向与经向的格距都要用真实的网格间距。
+        # 早前这里把 dlat 写成了字面量 1.0，而 GFS 0.25° 网格实际 dlat=0.25°，
+        # 于是 dudy/dvdy 被整体缩小 4 倍 —— 水平总变形 DEF 里纬向项被
+        # 经向项压倒，Ellrod TI1 系统性偏离（实测与修正版相关系数仅 0.71–0.84）。
         defo = gradient_metrics(canon["u"][level], canon["v"][level], lat_asc,
-                                dlon_deg, 1.0)
+                                dlon_deg, dlat_deg)
         ti1 = defo * shear[level]
         p = float(np.nanpercentile(np.abs(ti1), 99.5)) or 1.0
         out[level] = np.clip((np.abs(ti1) / p) ** 0.65, 0.0, 1.0)
@@ -285,19 +289,27 @@ def _pole_vector_mean(u_row: np.ndarray, v_row: np.ndarray, lat_deg: float):
     做法：每个样本按它自己的经度还原成世界坐标矢量，平均后再投影回
     经度 0 的本地东/北方向。
 
-    注意南北半球的东向定义镜像：南极处"东"的绕行方向与北极相反。
+    ⚠ 基底必须是正交的右手系，否则分解不可逆、矢量会丢分量甚至反向。
+    早前版本把南北半球的 east 一起镜像（`*sign`），导致南极处
+        east·north = -sin(2λ)
+    在 λ=45°/135°/225°/315° 处等于 ∓1，两块基底完全重合——实测会让
+    南极风矢量整体反向 180°（模长不变，所以幅值检查看不出来）。
+
+    正确写法：
+        east  = 归一化的 ∂p/∂λ = (-sinλ, 0, -cosλ)   ← 与南北半球无关
+        north = cross(up, east)，up = (0, sign, 0)     ← 只有它带 sign
+
+    这样 east×north = up，两极都是右手正交基。
     """
     n = u_row.size
     lam = np.linspace(0.0, 2.0 * np.pi, n, endpoint=False)
     sign = 1.0 if lat_deg >= 0 else -1.0
 
-    # 本地东向单位矢量的世界坐标（纬度 ±90 处，切平面与赤道面平行）
-    # 北极：east = (-sinλ, 0, -cosλ)；南极镜像后符号取反
-    ex = -np.sin(lam) * sign
-    ez = -np.cos(lam) * sign
-    # 极点处"北向"没有意义，风矢量的南北分量在该点全部退化为径向，
-    # 这里把 v 也按本地北向投影（北极北向指向 -X 方向即经度 180）
-    nx = -np.cos(lam)
+    # 东向：沿经度增加方向的切矢量，两极同一个式子
+    ex = -np.sin(lam)
+    ez = -np.cos(lam)
+    # 北向：cross(up, east)，up 在南极指向 -Y
+    nx = -np.cos(lam) * sign
     nz = np.sin(lam) * sign
 
     # 累加成世界矢量
@@ -404,8 +416,15 @@ def main() -> int:
             # 直接对 u/v 取算术平均（那个结果取决于网格从哪个经度起算）。
             for edge in (0, len(tlats) - 1):
                 if abs(abs(tlats[edge]) - 90.0) < 1e-6:
-                    u_r[edge, :] = _pole_vector_mean(u_r[edge, :], v_r[edge, :], tlats[edge])[0]
-                    v_r[edge, :] = _pole_vector_mean(u_r[edge, :], v_r[edge, :], tlats[edge])[1]
+                    # 必须一次取出两个返回值。
+                    # 早前写成
+                    #   u_r[edge,:] = _pole_vector_mean(...)[0]
+                    #   v_r[edge,:] = _pole_vector_mean(...)[1]
+                    # 第二行读到的 u_row 已被第一行整体覆盖成常量，
+                    # 于是重建世界矢量时东向分量丢失——v 会被污染。
+                    u0, v0 = _pole_vector_mean(u_r[edge, :], v_r[edge, :], tlats[edge])
+                    u_r[edge, :] = u0
+                    v_r[edge, :] = v0
                     t_r[edge, :] = float(np.nanmean(t_r[edge, :]))
                     c_r[edge, :] = float(np.nanmean(c_r[edge, :]))
 

@@ -1,7 +1,6 @@
 import { useMemo, useState } from 'react';
 import { useStore } from '../../state/store';
 import {
-  ALTITUDE_BANDS_FILTER,
   groupByAirline,
   groupByType,
   altitudeHistogram,
@@ -250,4 +249,3 @@ export function FilterPanel({ onClose }: { onClose: () => void }) {
   );
 }
 
-export const _bands = ALTITUDE_BANDS_FILTER;

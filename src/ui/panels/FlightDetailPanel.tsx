@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import { useStore } from '../../state/store';
-import { msToKmh, formatHm } from '../../core/atmos';
+import { msToKmh } from '../../core/atmos';
 import { typeLabel } from '../../data/liveFlights';
 import { CAT_RAMP, WIND_RAMP, sampleRamp, toCss } from '../../render/palette';
 import { timeToStepPos, pressureToLevelPos, sampleWind } from '../../data/windField';
@@ -212,4 +212,3 @@ export function FlightDetailPanel() {
   );
 }
 
-export const _fdh = { formatHm };

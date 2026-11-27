@@ -525,6 +525,20 @@ input[type='range']::-moz-range-thumb {
   color: #ff9f6b;
 }
 
+/* 「顺风方向」旁边的东行/西行标注。
+   顺风 ≠ 东行：西向长途航线经常是西行更快（SIN→LHR 实测三层如此），
+   只写"顺风方向"会让用户以为一定是东行。 */
+.versus-cell .dir-hint {
+  font-size: 8px;
+  letter-spacing: 0.04em;
+  font-weight: 500;
+  text-transform: none;
+  padding: 1px 4px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.07);
+  color: var(--text-dim);
+}
+
 .versus-cell .time {
   font-family: var(--font-mono);
   font-size: 25px;

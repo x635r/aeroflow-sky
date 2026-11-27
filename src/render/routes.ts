@@ -125,16 +125,41 @@ export function createRouteLine(
       );
       catColors.push(col.r, col.g, col.b);
     }
-    const catLine = makeLine(catPoints, {
-      color: 0xffffff,
-      width: 6.5,
-      opacity: 0.0,
-      radius: CAT_RADIUS,
-      vertexColors: catColors,
-    });
-    catLine.name = 'cat-overlay';
-    // 用逐点透明度无法在 LineMaterial 里表达，改为整条线低透明 + 靠颜色突出
-    (catLine.material as LineMaterial).opacity = 0.0;
+    // 湍流叠加层：只画 CAT 超阈值的**连续段**，每条段一根线。
+    //
+    // 早前把整条航路都渲成一条 cat 线并把 opacity 写成 0（还写了两遍），
+    // 于是 GlobeScene.setLayerVisibility('cat') 切换的那个 'cat-overlay'
+    // 对象永远不可见——"打开湍流图层"实际只有 TubeGeometry 在响应。
+    //
+    // LineMaterial 不支持逐顶点 alpha，所以不能靠 vertexColors 让
+    // 无湍流段透明；正确做法是按阈值切段，只对热点建线。
+    let seg: RoutePoint[] = [];
+    let segColors: number[] = [];
+    const flushSeg = () => {
+      if (seg.length >= 2) {
+        const line = makeLine(seg, {
+          color: 0xffffff,
+          width: 6.5,
+          opacity: 0.82,
+          radius: CAT_RADIUS,
+          vertexColors: segColors,
+        });
+        // 供 GlobeScene.setLayerVisibility('cat') 批量识别
+        line.name = 'cat-overlay';
+      }
+      seg = [];
+      segColors = [];
+    };
+    for (let i = 0; i < catPoints.length; i++) {
+      const p = catPoints[i];
+      if (p.cat >= CAT_AFFECTED_THRESHOLD) {
+        seg.push(p);
+        segColors.push(catColors[i * 3], catColors[i * 3 + 1], catColors[i * 3 + 2]);
+      } else {
+        flushSeg();
+      }
+    }
+    flushSeg();
   } else if (style === 'greatcircle') {
     makeLine(result.points, {
       color: 0x8fa8bd,

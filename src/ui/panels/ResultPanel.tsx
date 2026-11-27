@@ -9,6 +9,15 @@ type Props = {
   toCode: string;
 };
 
+/**
+ * 判断正向（from→to）是东行还是西行。
+ *
+ * 注意：这只描述**几何走向**，不等于顺风/逆风。
+ * 早前把这个值直接当成"顺风方向"，是错误的：
+ * 实测 SIN↔LHR 在 200/250/300 hPa 三个层上都是「正向（西行）更快」，
+ * 也就是说西行才是顺风方向。按经度判定会把它标反，
+ * 而这恰恰是产品最核心的那句结论。
+ */
 function dirLabel(fromLon: number, toLon: number): 'east' | 'west' {
   let d = toLon - fromLon;
   while (d > 180) d -= 360;
@@ -35,12 +44,20 @@ export function ResultPanel({ result, fromCode, toCode }: Props) {
   }
 
   const { optimal, gc, reverse, timeSaved } = result;
-  const forwardDir = dirLabel(optimal.points[0].lon, optimal.points[optimal.points.length - 1].lon);
   const fwdTime = optimal.duration;
   const backTime = reverse.duration;
-  const eastTime = forwardDir === 'east' ? fwdTime : backTime;
-  const westTime = forwardDir === 'east' ? backTime : fwdTime;
-  const deltaMin = Math.abs(westTime - eastTime) / 60;
+
+  // 顺风方向必须由**时长**判定，不能由经度判定。
+  // 经度只说明"往哪边飞"，而顺风说的是"哪边更快"——两者在
+  // 西向长途航线上经常相反（SIN→LHR 实测三层全部如此）。
+  const forwardIsFaster = fwdTime <= backTime;
+  const tailTime = forwardIsFaster ? fwdTime : backTime;
+  const headTime = forwardIsFaster ? backTime : fwdTime;
+  const deltaMin = Math.abs(headTime - tailTime) / 60;
+
+  // 仍然需要知道"更快的那个方向朝哪边飞"，用于文案
+  const forwardDir = dirLabel(optimal.points[0].lon, optimal.points[optimal.points.length - 1].lon);
+  const tailDir = forwardIsFaster ? forwardDir : forwardDir === 'east' ? 'west' : 'east';
 
   const fwdKmh = msToKmh(optimal.avgGroundSpeed);
   const revKmh = msToKmh(reverse.avgGroundSpeed);
@@ -84,9 +101,12 @@ export function ResultPanel({ result, fromCode, toCode }: Props) {
         <div className="versus-cell">
           <div className="dir" data-tone="east">
             <span aria-hidden>→</span> 顺风方向
+            <span className="dir-hint">
+              {tailDir === 'east' ? '东行' : '西行'}
+            </span>
           </div>
-          <div className="time">{formatHm(eastTime)}</div>
-          <div className="sub">{Math.round(eastTime === fwdTime ? fwdKmh : revKmh)} km/h</div>
+          <div className="time">{formatHm(tailTime)}</div>
+          <div className="sub">{Math.round(forwardIsFaster ? fwdKmh : revKmh)} km/h</div>
         </div>
         <div className="versus-mid">
           <div className="versus-delta">Δ {deltaMin.toFixed(0)}′</div>
@@ -95,9 +115,12 @@ export function ResultPanel({ result, fromCode, toCode }: Props) {
         <div className="versus-cell">
           <div className="dir" data-tone="west">
             <span aria-hidden>←</span> 逆风方向
+            <span className="dir-hint">
+              {tailDir === 'east' ? '西行' : '东行'}
+            </span>
           </div>
-          <div className="time">{formatHm(westTime)}</div>
-          <div className="sub">{Math.round(westTime === fwdTime ? fwdKmh : revKmh)} km/h</div>
+          <div className="time">{formatHm(headTime)}</div>
+          <div className="sub">{Math.round(forwardIsFaster ? revKmh : fwdKmh)} km/h</div>
         </div>
       </div>
 

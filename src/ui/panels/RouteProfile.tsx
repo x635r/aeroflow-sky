@@ -92,8 +92,11 @@ export function RouteProfile({ points, cursorIndex }: Props) {
   }
 
   const { speedPath, areaPath, bandData, cursor, x, y, lo, hi, minS, maxS, total } = geom;
-  const bandTop = H - PAD_B + 3;
+  // 风分量条画在绘图区**内部**的底部，而不是 PAD_B 下方的留白里。
+  // 早前写的是 H - PAD_B + 3（= 87），而 clipPath 只到 H - PAD_B（= 84），
+  // 于是这排"顺风/逆风"条完全落在裁剪区外，从来没显示过。
   const bandH = 5;
+  const bandTop = H - PAD_B - bandH - 1;
   const maxAbs = 60;
 
   return (
@@ -195,7 +198,7 @@ export function RouteProfile({ points, cursorIndex }: Props) {
                 x1={cursor.x}
                 x2={cursor.x}
                 y1={PAD_T}
-                y2={H - PAD_B + bandH + 2}
+                y2={bandTop + bandH}
                 stroke="rgba(255,255,255,0.4)"
                 strokeWidth={0.8}
                 strokeDasharray="2 2"

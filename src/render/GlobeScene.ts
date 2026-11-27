@@ -407,10 +407,16 @@ export class GlobeScene {
     if (layer === 'rhumb') this.rhumbVisuals?.setVisible(on);
     if (layer === 'cat') {
       if (this.turbulence) this.turbulence.visible = on;
-      const overlay = this.routeVisuals?.group.getObjectByName('cat-overlay');
-      if (overlay) (overlay as THREE.Mesh).visible = on;
+      // 湍流叠加层现在是「每个热点一段」的多条线，用 group.name 统一识别，
+      // 不再依赖单个 'cat-overlay' 对象。
+      const overlays = this.routeVisuals?.group.getObjectsByProperty('name', 'cat-overlay');
+      for (const o of overlays ?? []) o.visible = on;
     }
     if (layer === 'grid' && this.graticule) this.graticule.visible = on;
+    // aircraft / trails 曾经漏在这里：ControlPanel 有两个开关、
+    // App 也把值传下来了，但函数体没有对应分支 —— 点了完全没反应。
+    if (layer === 'aircraft') this.aircraftLayer?.setVisible(on);
+    if (layer === 'trails') this.trailLayer?.setVisible(on);
   }
 
   clearRoutes(): void {

@@ -40,16 +40,24 @@ import numpy as np
 def pole_mean_uv(u_row: np.ndarray, v_row: np.ndarray, lat_deg: float) -> tuple[float, float]:
     """把极点纬圈上的 (u, v) 还原成三维矢量平均，再投影回经度 0 的本地分量。
 
-    南北半球的东向定义镜像：南极处"东"的绕行方向与北极相反。
+    ⚠ 基底必须正交右手系，否则矢量分解不可逆。
+    早前版本把 east 也按半球镜像（`* sign`），南极处 east·north = -sin(2λ)，
+    在 λ=45°/135°/225°/315° 等于 ∓1，两块基底重合 —— 实测南极风矢量
+    整体反向 180°（模长不变，所以只看幅值的检查发现不了）。
+
+    正确写法：
+        east  = (-sinλ, 0, -cosλ)      与南北半球无关
+        north = (-cosλ·sign, 0, sinλ·sign) = cross(up, east)，up=(0,sign,0)
     """
     n = u_row.size
     lam = np.linspace(0.0, 2.0 * np.pi, n, endpoint=False)
     sign = 1.0 if lat_deg >= 0.0 else -1.0
 
     # 本地东向与北向在世界坐标中的单位矢量（极点处切平面平行赤道面）
-    ex = -np.sin(lam) * sign
-    ez = -np.cos(lam) * sign
-    nx = -np.cos(lam)
+    # east 是 ∂p/∂λ 的归一化，两极一致；north 才带半球符号
+    ex = -np.sin(lam)
+    ez = -np.cos(lam)
+    nx = -np.cos(lam) * sign
     nz = np.sin(lam) * sign
 
     wx = float(np.nanmean(u_row * ex + v_row * nx))
