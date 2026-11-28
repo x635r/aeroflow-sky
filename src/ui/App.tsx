@@ -305,7 +305,8 @@ export function App() {
   useEffect(() => {
     const w = window as unknown as Record<string, unknown>;
     w.__aeroStore = useStore;
-    // 排障探针：把采样与风三角挂出来，便于线上/自动化核对
+    // 采样探针：供自动化验收核对「某个坐标在当前层/时效下的风」，
+    // 也是线上排障时确认「风场是否真的加载了」的最快手段。
     w.__aeroSample = (lat: number, lon: number) => {
       const st = useStore.getState();
       const f = st.field;
