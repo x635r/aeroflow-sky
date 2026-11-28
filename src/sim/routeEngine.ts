@@ -716,3 +716,31 @@ export function probePoint(ctx: PlanContext, lat: number, lon: number) {
   };
 }
 
+
+/**
+ * CAT 指数 → 色带位置（0..1）。
+ *
+ * 之前有三处各自为政的映射：
+ *   FlightDetailPanel  (cat - 0.2) / 0.65
+ *   LiveFlightsPanel   (cat - 0.2) / 0.7
+ *   RouteProfile       (cat - 0.42) / 0.6
+ * 同一个指数在三处给出三种颜色。这里统一：以 light 阈值为起点，
+ * 到 severe 之上饱和，中间线性。
+ */
+export function catToRampT(index: number): number {
+  if (!Number.isFinite(index)) return 0;
+  const lo = CAT_LEVELS.light;
+  const hi = CAT_LEVELS.severe + (1 - CAT_LEVELS.severe) * 0.6;
+  return Math.max(0, Math.min(1, (index - lo) / (hi - lo)));
+}
+
+/**
+ * 「湍流航段占比」的 UI 阈值。
+ *
+ * 注意：这是**比例**（0..1，占全程距离的多少），不能拿 CAT 指数阈值
+ * （0.42）来比。ResultPanel 之前直接写 `catFraction > CAT_AFFECTED_THRESHOLD`，
+ * 两个不同量纲相比恰好数值接近，所以一直没被发现——但只要有人调 CAT
+ * 阈值，湍流配色就会莫名漂移。
+ */
+export const CAT_FRACTION_WARN = 0.25;
+export const CAT_FRACTION_BAD = 0.45;

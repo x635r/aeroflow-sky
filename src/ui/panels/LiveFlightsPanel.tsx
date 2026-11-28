@@ -5,6 +5,7 @@ import { timeToStepPos } from '../../data/windField';
 import { msToKmh } from '../../core/atmos';
 import { CAT_RAMP, sampleRamp, toCss } from '../../render/palette';
 import { applyFilter, isFilterActive } from '../../data/flightFilter';
+import { catToRampT } from '../../sim/routeEngine';
 import { parseCallsign, flagEmoji } from '../../data/airlines';
 import { CITY_ZH } from '../../data/airportNamesZh';
 
@@ -268,7 +269,7 @@ function FlightRow({
   const tailwind = f.windAlong;
   const tone = tailwind > 3 ? 'tail' : tailwind < -3 ? 'head' : 'neutral';
   const { airline } = parseCallsign(f.callsign);
-  const catColor = toCss(sampleRamp(CAT_RAMP, Math.min(1, Math.max(0, (f.cat - 0.2) / 0.7))));
+  const catColor = toCss(sampleRamp(CAT_RAMP, catToRampT(f.cat)));
 
   return (
     <button

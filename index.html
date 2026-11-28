@@ -2,11 +2,25 @@
 <html lang="zh-CN">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+    <!-- 允许缩放：user-scalable=no 违反 WCAG 1.4.4（Resize Text），
+         而本站正文大量使用 8–9.5px 小字，禁缩放对低视力用户是硬伤 -->
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="theme-color" content="#04070f" />
     <title>AeroFlow Sky · 全球高空急流与跨洋航线借风推演器</title>
-    <meta name="description" content="用 NOAA GFS 真实高空风场驱动 GPU 粒子急流可视化，推演民航客机跨洋航线的顺风借力与逆风损耗。" />
-    <link rel="preload" href="/data/wind-manifest.json" as="fetch" crossorigin />
+    <meta
+      name="description"
+      content="用 NOAA GFS 真实高空风场驱动 GPU 粒子急流可视化，推演民航客机跨洋航线的顺风借力与逆风损耗。"
+    />
+
+    <!-- 内联 SVG favicon：避免额外的 /favicon.ico 404 请求 -->
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2304070f'/%3E%3Ccircle cx='16' cy='16' r='10' fill='none' stroke='%2335d0f5' stroke-opacity='.55' stroke-width='1.3'/%3E%3Cellipse cx='16' cy='16' rx='4.6' ry='10' fill='none' stroke='%2335d0f5' stroke-opacity='.32' stroke-width='1'/%3E%3Cpath d='M6 16h20' stroke='%2335d0f5' stroke-opacity='.32' stroke-width='1'/%3E%3Cpath d='M8.5 20.5c3.6-2.4 7-3.1 9.5-2.2 2.1.7 2.8 2.1 2.3 3.4' fill='none' stroke='%237ff0d2' stroke-width='1.9' stroke-linecap='round'/%3E%3Ccircle cx='11.6' cy='11.4' r='1.7' fill='%23ffc86b'/%3E%3C/svg%3E"
+    />
+
+    <!-- 原 preload 用了 crossorigin 的 fetch，而代码里是同源 no-cache 请求，
+         按 Fetch 规范两者不共享缓存条目 —— 浏览器会警告「preload 未被使用」
+         并重新下载。清单只有 3.4 kB，直接去掉更干净。 -->
   </head>
   <body>
     <div id="root"></div>

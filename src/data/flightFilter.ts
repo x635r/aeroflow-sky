@@ -13,15 +13,16 @@
 import type { LiveFlight } from './liveFlights';
 import { parseCallsign } from './airlines';
 import { CAT_AFFECTED_THRESHOLD } from '../sim/routeEngine';
+import { ALTITUDE_BANDS } from './altitudeBands';
 
-/** 高度带（米）——与 aircraftLayer 的配色分带保持一致 */
-export const ALTITUDE_BANDS_FILTER = [
-  { id: 'ground', label: '地面', min: -Infinity, max: 500 },
-  { id: 'low', label: '低空', min: 500, max: 3000 },
-  { id: 'climb', label: '爬升/下降', min: 3000, max: 7600 },
-  { id: 'mid', label: '中高度', min: 7600, max: 10000 },
-  { id: 'cruise', label: '巡航', min: 10000, max: Infinity },
-] as const;
+/**
+ * 高度带（米）。
+ *
+ * 这里曾经有一份独立定义（5 档，边界 500/3000/7600/10000），注释还写着
+ * 「与 aircraftLayer 的配色分带保持一致」——实际两边边界不同，导致
+ * 筛选面板与飞机图标对同一架飞机给出不同归类。现在统一引用 altitudeBands。
+ */
+export const ALTITUDE_BANDS_FILTER = ALTITUDE_BANDS;
 
 export type AltitudeBandId = (typeof ALTITUDE_BANDS_FILTER)[number]['id'];
 
@@ -60,11 +61,22 @@ export function isFilterActive(f: FlightFilter): boolean {
   );
 }
 
+/**
+ * 按高度取所属档。
+ *
+ * 注意 NaN：原来的实现是 `for (...) if (altM < b.max) return b.id` 然后
+ * `return 'cruise'`。NaN 与任何数比较都是 false，于是**未知高度的航班
+ * 被当成"正在巡航"**——这与 routeEngine.catLevelOf（NaN → smooth）
+ * 和 geo.clamp（NaN 单独处理）建立的原则相反。
+ * 现在 NaN 显式归到 ground 档（"未知 = 最保守"），同时保留类型为
+ * AltitudeBandId 以兼容既有调用方。
+ */
 export function altitudeBandOf(altM: number): AltitudeBandId {
+  if (!Number.isFinite(altM)) return 'ground';
   for (const b of ALTITUDE_BANDS_FILTER) {
-    if (altM < b.max) return b.id;
+    if (altM >= b.minM && altM < b.maxM) return b.id;
   }
-  return 'cruise';
+  return altM < 0 ? 'ground' : 'high';
 }
 
 /** 单个条件判定。拆出来是为了让测试能逐条覆盖。 */

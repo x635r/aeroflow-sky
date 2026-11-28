@@ -50,10 +50,26 @@ export type WindHeader = {
   catMethod: string;
 };
 
+export type WeatherLayerFile = {
+  hPa: number;
+  file: string;
+  bytes: number;
+  /** 该层包含的时效帧数 */
+  frames: number;
+};
+
 export type WindManifest = {
   version: number;
   file: string;
   bytes: number;
+  /**
+   * v2：按气压层切分的独立文件。
+   *
+   * 单文件 3.34 MB 是首屏最大成本，而首屏只需要当前层。原本想用
+   * HTTP Range 只取一帧，但 Cloudflare Pages 静态资源不支持 Range
+   * （实测带 Range 仍返回 200 + 全量），所以退到分层文件方案。
+   */
+  layers?: WeatherLayerFile[];
   header: WindHeader;
 };
 
@@ -68,6 +84,13 @@ export type WindField = {
   stridePerLevel: number;
   /** 各时效的 Unix 毫秒时间戳，加载时解析一次即可 */
   stepTimestamps: number[];
+  /**
+   * 尚未加载的气压层（manifest v2 分层文件）。
+   * 这些层在 `data` 里当前是全 0，调用 hydrate() 才会补齐。
+   */
+  pendingLayers?: Array<{ hPa: number; file: string; bytes: number }>;
+  /** 后台补齐剩余层；null 表示本来就没有待补层（走了完整文件路径） */
+  hydrate: ((onLayer?: (hPa: number) => void) => Promise<void>) | null;
 };
 
 /** IEEE 754 half → float32 */
@@ -95,67 +118,193 @@ export function decodeHalf(u16: Uint16Array): Float32Array {
   return out;
 }
 
-export async function loadWindField(
-  baseUrl = '/data/',
-  onProgress?: (loaded: number, total: number) => void,
-): Promise<WindField> {
-  const manifestRes = await fetch(`${baseUrl}wind-manifest.json`, { cache: 'no-cache' });
-  if (!manifestRes.ok) throw new Error(`风场清单不可用（HTTP ${manifestRes.status}）`);
-  const manifest = (await manifestRes.json()) as WindManifest;
 
-  const binRes = await fetch(`${baseUrl}${manifest.file}`);
-  if (!binRes.ok) throw new Error(`风场数据不可用（HTTP ${binRes.status}）`);
+/** 下载一个 AFLW 文件并解析出 header + Float32 数据（不含层合并） */
+async function fetchAflw(
+  url: string,
+  expectedBytes: number,
+  onProgress: ((loaded: number, total: number) => void) | undefined,
+  signal: AbortSignal | undefined,
+): Promise<{ header: WindHeader; data: Float32Array }> {
+  const res = await fetch(url, { signal });
+  if (!res.ok) throw new Error(`风场数据不可用（HTTP ${res.status}）`);
 
-  const total = manifest.bytes;
-  const reader = binRes.body?.getReader();
+  const total = expectedBytes;
+  const reader = res.body?.getReader();
   let buf: Uint8Array;
   if (reader) {
-    const chunks: Uint8Array[] = [];
-    let loaded = 0;
+    buf = new Uint8Array(total > 0 ? total : 1024);
+    let off = 0;
     for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
-      if (value) {
-        chunks.push(value);
-        loaded += value.byteLength;
-        onProgress?.(loaded, total);
+      if (!value) continue;
+      if (off + value.byteLength > buf.byteLength) {
+        const grown = new Uint8Array(Math.max(buf.byteLength * 2, off + value.byteLength));
+        grown.set(buf.subarray(0, off));
+        buf = grown;
       }
+      buf.set(value, off);
+      off += value.byteLength;
+      onProgress?.(off, total);
     }
-    buf = new Uint8Array(loaded);
-    let off = 0;
-    for (const c of chunks) {
-      buf.set(c, off);
-      off += c.byteLength;
-    }
+    if (off !== buf.byteLength) buf = buf.subarray(0, off);
   } else {
-    buf = new Uint8Array(await binRes.arrayBuffer());
+    const ab = await res.arrayBuffer();
+    buf = new Uint8Array(ab);
     onProgress?.(buf.byteLength, total);
   }
 
+  if (buf.byteLength < 8) throw new Error('风场数据过短，可能下载中断');
   const magic = String.fromCharCode(buf[0], buf[1], buf[2], buf[3]);
   if (magic !== 'AFLW') throw new Error(`风场数据 magic 不匹配：${magic}`);
   const hdrLen = buf[4] | (buf[5] << 8) | (buf[6] << 16) | (buf[7] << 24);
-  const headerJson = new TextDecoder().decode(buf.subarray(8, 8 + hdrLen));
-  const header = JSON.parse(headerJson) as WindHeader;
-
-  const payloadStart = 8 + hdrLen;
-  // Float16Array 尚未在所有浏览器可用，用 Uint16 视图 + 手动解码
-  const u16 = new Uint16Array(
-    buf.buffer.slice(buf.byteOffset + payloadStart, buf.byteOffset + buf.byteLength),
-  );
-  const data = decodeHalf(u16);
+  if (hdrLen <= 0 || 8 + hdrLen > buf.byteLength) {
+    throw new Error(`风场 header 长度异常：${hdrLen}（文件 ${buf.byteLength} 字节）`);
+  }
+  const header = JSON.parse(new TextDecoder().decode(buf.subarray(8, 8 + hdrLen))) as WindHeader;
 
   const g = header.grid;
-  const stridePerLevel = g.nLat * g.nLon * 4;
+  const expectedFloats = g.nLat * g.nLon * 4 * header.levels.length * header.steps.length;
+  const payloadStart = 8 + hdrLen;
+  const actualFloats = Math.floor((buf.byteLength - payloadStart) / 2);
+  if (actualFloats !== expectedFloats) {
+    throw new Error(
+      `风场数据长度不符：header 声明 ${expectedFloats} 个 float16，实际 ${actualFloats} 个。` +
+        `文件可能被截断或 header 与 payload 不匹配。`,
+    );
+  }
+
+  const u16 = new Uint16Array(buf.buffer, buf.byteOffset + payloadStart, actualFloats);
+  return { header, data: decodeHalf(u16) };
+}
+
+export async function loadWindField(
+  baseUrl = '/data/',
+  onProgress?: (loaded: number, total: number) => void,
+  signal?: AbortSignal,
+  /** 首屏优先加载的气压层（应与 store 的默认 pressureHpa 一致） */
+  preferredHpa?: number,
+): Promise<WindField> {
+  const manifestRes = await fetch(`${baseUrl}wind-manifest.json`, { cache: 'no-cache', signal });
+  if (!manifestRes.ok) throw new Error(`风场清单不可用（HTTP ${manifestRes.status}）`);
+  const manifest = (await manifestRes.json()) as WindManifest;
+
+  // ---- 分层加载路径（manifest v2）----
+  //
+  // 完整文件是 3.34 MB，而首屏只需要「当前高度层」那一份（约 1.17 MB）。
+  // Cloudflare Pages 不支持 Range 请求（实测带 Range 仍返回 200 + 全量），
+  // 所以烘焙阶段就把每层切成独立文件。
+  //
+  // 这里先只拉「第一层」——调用方 attachWind 之后会立刻用
+  // `currentLevelPos` 更新风场纹理，而绝大多数首屏场景用的是默认层。
+  // 其余层在后台静默补齐（见 hydrateRemainingLayers）。
+  //
+  // 关键：无论走哪条路径，返回的 `data` 都必须是**完整的层序布局**，
+  // 否则 texelAt 的 level 索引会错位。所以先分配全量 Float32Array，
+  // 再把已拿到的层填进去，未拿到的层暂时留 0（会被后台请求覆盖）。
+  const g0 = manifest.header.grid;
+  const nLevels = manifest.header.levels.length;
+  const nSteps = manifest.header.steps.length;
+  const stridePerLevel = g0.nLat * g0.nLon * 4;
+  const fullLen = stridePerLevel * nLevels * nSteps;
+
+  const layers = manifest.layers;
+  if (layers && layers.length === nLevels) {
+    // 首屏必须加载**默认使用的那一层**（250 hPa，见 store 的 pressureHpa 初值）。
+    // 早前这里取「气压最低」= 200 hPa，结果默认视图读的是 250 hPa 那层——
+    // 而它当时还是全 0，于是每条航段都被判「风 > 真空速」不可行，
+    // 界面上会显示 2285 小时（= 用 1 m/s 的占位地速飞完全程）。
+    // 首选层由调用方通过 preferredHpa 指定，未指定时退回 250。
+    const wantHpa = preferredHpa ?? 250;
+    const first =
+      layers.find((l) => l.hPa === wantHpa) ??
+      layers.reduce((a, b) => (Math.abs(b.hPa - wantHpa) < Math.abs(a.hPa - wantHpa) ? b : a));
+
+    const got = await fetchAflw(
+      `${baseUrl}${first.file}`,
+      first.bytes,
+      onProgress,
+      signal,
+    );
+
+    // 分层文件的布局是 [step][lat][lon]，层内连续；
+    // 全量布局是 [step][level][lat][lon]。按 step 逐段 scatter。
+    const data = new Float32Array(fullLen);
+    const li = manifest.header.levels.findIndex((l) => l.hPa === first.hPa);
+    if (li < 0) throw new Error(`分层文件 ${first.file} 的气压层不在清单内`);
+
+    const perStep = stridePerLevel;
+    for (let st = 0; st < nSteps; st++) {
+      const srcOff = st * perStep;
+      const dstOff = (st * nLevels + li) * perStep;
+      data.set(got.data.subarray(srcOff, srcOff + perStep), dstOff);
+    }
+
+    const field: WindField = {
+      header: manifest.header,
+      data,
+      grid: g0,
+      levels: manifest.header.levels.map((l) => l.hPa),
+      steps: manifest.header.steps.map((h) => h.hour),
+      stridePerLevel,
+      stepTimestamps: manifest.header.steps.map((h) => Date.parse(h.validTime)),
+      // 后台补齐的句柄，供 attachWind 后触发
+      pendingLayers: layers.filter((l) => l.hPa !== first.hPa).map((l) => ({
+        hPa: l.hPa,
+        file: l.file,
+        bytes: l.bytes,
+      })),
+      hydrate: null,
+    };
+
+    // 后台补齐其余层。失败不致命：用户只要不切到那层就感知不到。
+    // 可重入：并发调用会跳过已被别人拉走的层（pendingLayers 会被清空）。
+    let hydrating: Promise<void> | null = null;
+    field.hydrate = async (onLayer?: (hPa: number) => void) => {
+      if (hydrating) return hydrating;
+      hydrating = (async () => {
+      for (const p of field.pendingLayers ?? []) {
+        try {
+          const r = await fetchAflw(`${baseUrl}${p.file}`, p.bytes, undefined, undefined);
+          const idx = manifest.header.levels.findIndex((l) => l.hPa === p.hPa);
+          if (idx < 0) continue;
+          for (let st = 0; st < nSteps; st++) {
+            const srcOff = st * perStep;
+            const dstOff = (st * nLevels + idx) * perStep;
+            field.data.set(r.data.subarray(srcOff, srcOff + perStep), dstOff);
+          }
+          onLayer?.(p.hPa);
+        } catch {
+          // 单层失败就跳过，保留 0 值；UI 会显示该层无数据
+        }
+      }
+      field.pendingLayers = [];
+      })();
+      try {
+        await hydrating;
+      } finally {
+        hydrating = null;
+      }
+    };
+
+    return field;
+  }
+
+  // ---- 完整文件路径（v1 清单 / 本地开发 / 分层缺失时的兜底）----
+  const got = await fetchAflw(`${baseUrl}${manifest.file}`, manifest.bytes, onProgress, signal);
+  const header = got.header;
 
   return {
     header,
-    data,
-    grid: g,
+    data: got.data,
+    grid: header.grid,
     levels: header.levels.map((l) => l.hPa),
-    steps: header.steps.map((s) => s.hour),
-    stridePerLevel,
-    stepTimestamps: header.steps.map((s) => Date.parse(s.validTime)),
+    steps: header.steps.map((h) => h.hour),
+    stridePerLevel: header.grid.nLat * header.grid.nLon * 4,
+    stepTimestamps: header.steps.map((h) => Date.parse(h.validTime)),
+    pendingLayers: [],
+    hydrate: null,
   };
 }
 

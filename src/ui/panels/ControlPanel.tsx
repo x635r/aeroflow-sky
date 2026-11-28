@@ -1,7 +1,14 @@
 import { useMemo, useState } from 'react';
 import { useStore } from '../../state/store';
 import { AirportPicker } from '../components/AirportPicker';
-import { AIRCRAFT, aircraftById, pressureToAltitude, metersToFlightLevel } from '../../core/atmos';
+import {
+  AIRCRAFT,
+  aircraftById,
+  pressureToAltitude,
+  metersToFlightLevel,
+  isaTemperature,
+  machToTas,
+} from '../../core/atmos';
 import type { LayerState } from '../../state/store';
 
 const LAYER_META: Array<{ key: keyof LayerState; label: string; color: string }> = [
@@ -151,7 +158,10 @@ export function ControlPanel() {
               <span className="slider-value">
                 M {mach.toFixed(3)}
                 <small>
-                  {(mach * 340).toFixed(0)} m/s 量级
+                  {/* 必须用该气压层真实的 ISA 音速，不能用海平面 340 m/s。
+                      200 hPa（11.8 km）静温 216.7 K → a=295.1 m/s，
+                      M0.84 对应 248 m/s；写 340 会把真空速高估 15%。 */}
+                  {machToTas(mach, isaTemperature(pressureToAltitude(pressureHpa))).toFixed(0)} m/s
                 </small>
               </span>
             </div>

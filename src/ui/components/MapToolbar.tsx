@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useStore } from '../../state/store';
+import { ALTITUDE_BANDS, countByAltitudeBand } from '../../data/altitudeBands';
 
 /**
  * 地图工具条
@@ -13,12 +14,16 @@ import { useStore } from '../../state/store';
 export function MapToolbar({
   onReset,
   cameraHeading,
+  onShare,
 }: {
   onReset: () => void;
   /** 相机方位角（度），用于罗盘指针 */
   cameraHeading: number;
+  /** 复制当前航线分享链接（含起降点/机型/高度层/时效） */
+  onShare?: () => void;
 }) {
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [copied, setCopied] = useState(false);
 
   useEffect(() => {
     const onFs = () => setIsFullscreen(Boolean(document.fullscreenElement));
@@ -51,6 +56,32 @@ export function MapToolbar({
           <circle cx="12" cy="12" r="1.4" fill="rgba(200,240,255,0.9)" />
         </svg>
       </button>
+
+      {onShare && (
+        <button
+          className="mt-btn"
+          onClick={async () => {
+            await onShare();
+            setCopied(true);
+            setTimeout(() => setCopied(false), 1500);
+          }}
+          type="button"
+          title={copied ? '已复制链接' : '复制分享链接'}
+          aria-label={copied ? '已复制链接' : '复制分享链接'}
+          data-copied={copied}
+        >
+          {copied ? (
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <path d="M4 12.5l5 5L20 6.5" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          ) : (
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9">
+              <path d="M10 13a4.5 4.5 0 006.4 0l3-3a4.5 4.5 0 00-6.4-6.4L11.5 5.1" strokeLinecap="round" />
+              <path d="M14 11a4.5 4.5 0 00-6.4 0l-3 3a4.5 4.5 0 006.4 6.4l1.5-1.5" strokeLinecap="round" />
+            </svg>
+          )}
+        </button>
+      )}
 
       <button className="mt-btn" onClick={onReset} type="button" title="复位视角 (R)" aria-label="复位视角">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -92,23 +123,10 @@ export function AltitudeLegend() {
   const snap = useStore((s) => s.liveSnapshot);
   const flights = snap?.flights ?? [];
 
-  // 按高度带统计，图例上直接显示每档有多少架
-  const counts = new Map<string, number>();
-  for (const f of flights) {
-    const alt = f.altitudeM;
-    const id =
-      alt < 1000 ? 'a' : alt < 3000 ? 'b' : alt < 7000 ? 'c' : alt < 10000 ? 'd' : alt < 12000 ? 'e' : 'f';
-    counts.set(id, (counts.get(id) ?? 0) + 1);
-  }
-
-  const bands = [
-    { id: 'a', label: '地面', color: '#f05148' },
-    { id: 'b', label: '低空', color: '#fa9e3d' },
-    { id: 'c', label: '爬升', color: '#f5d95a' },
-    { id: 'd', label: '中高', color: '#73e6b8' },
-    { id: 'e', label: '巡航', color: '#6bccf5' },
-    { id: 'f', label: '高空', color: '#9e9eff' },
-  ];
+  // 高度分带与配色统一来自 data/altitudeBands。
+  // 之前图例在这里硬编码了第三套边界，与筛选面板、飞机图标都对不上。
+  const counts = countByAltitudeBand(flights);
+  const bands = ALTITUDE_BANDS;
 
   return (
     <div className="alt-legend">

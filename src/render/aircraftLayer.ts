@@ -14,6 +14,7 @@
 
 import * as THREE from 'three';
 import { toVec3 } from '../core/geo';
+import { ALTITUDE_BANDS as ALTITUDE_BANDS_SRC } from '../data/altitudeBands';
 import type { LiveFlight } from '../data/liveFlights';
 
 export type AircraftLayer = {
@@ -30,19 +31,29 @@ export type AircraftLayer = {
   dispose: () => void;
 };
 
-/** 高度分带配色（米）。巡航高度用冷色，低空用暖色，落地附近偏红 */
+/**
+ * 高度分带配色（米）。
+ *
+ * 边界与标签统一来自 data/altitudeBands —— 之前这里是第二套定义，
+ * 与筛选面板的 500/3000/7600/10000 不一致，同一架飞机在列表筛选与
+ * 地图配色里会被归进不同档。这里只做「十六进制色 → 归一化 RGB」的转换。
+ */
 export const ALTITUDE_BANDS: Array<{
   maxM: number;
   label: string;
   color: [number, number, number];
-}> = [
-  { maxM: 1000, label: '地面/进近', color: [0.95, 0.32, 0.28] },
-  { maxM: 3000, label: '低空', color: [0.98, 0.62, 0.24] },
-  { maxM: 7000, label: '爬升/下降', color: [0.96, 0.85, 0.35] },
-  { maxM: 10000, label: '中高度', color: [0.45, 0.90, 0.72] },
-  { maxM: 12000, label: '巡航', color: [0.42, 0.80, 0.96] },
-  { maxM: Infinity, label: '高空巡航', color: [0.62, 0.62, 1.0] },
-];
+}> = ALTITUDE_BANDS_SRC.map((b) => {
+  const hex = b.color.replace('#', '');
+  return {
+    maxM: b.maxM === Infinity ? Infinity : b.maxM - 1,
+    label: b.label,
+    color: [
+      parseInt(hex.slice(0, 2), 16) / 255,
+      parseInt(hex.slice(2, 4), 16) / 255,
+      parseInt(hex.slice(4, 6), 16) / 255,
+    ] as [number, number, number],
+  };
+});
 
 export function altitudeBandColor(altM: number): [number, number, number] {
   for (const band of ALTITUDE_BANDS) {

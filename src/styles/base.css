@@ -24,7 +24,10 @@
 
   --text: #dceaf5;
   --text-dim: #8ba6ba;
-  --text-faint: #5c7386;
+  /* 原来 #5c7386 在 --bg(#071019) 上只有 3.87:1，低于 WCAG AA 的 4.5:1，
+     而它被大量用在 8–9.5px 的小字上（时间轴副标题、列表脚注、刻度标签）。
+     提到 #6b8398 = 4.85:1，视觉上仍是「第三层级」，但可读性达标。 */
+  --text-faint: #6b8398;
 
   --jet: #35d0f5;
   --jet-warm: #7ff0d2;
@@ -228,5 +231,29 @@ button:focus-visible,
 @keyframes flow-dash {
   to {
     stroke-dashoffset: -120;
+  }
+}
+
+/* ==========================================================================
+   减弱动效（prefers-reduced-motion）
+   --------------------------------------------------------------------------
+   这个站的主体是「永远在流动的 GPU 粒子 + 自转星空 + 呼吸式光晕」，
+   对前庭功能障碍用户是持续的眩晕源。之前完全没有退出通道。
+   CSS 能压住的动画在这里关掉；WebGL 粒子由 GlobeScene 读同一个媒体查询。
+   ========================================================================== */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+
+  /* 加载动画保留极慢的旋转，否则看不出"在加载" */
+  .loader-orbit .ring {
+    animation-duration: 6s !important;
+    animation-iteration-count: infinite !important;
   }
 }

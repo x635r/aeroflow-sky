@@ -19,8 +19,18 @@ import { AirportBoard } from './panels/AirportBoard';
 import { applyFilter } from '../data/flightFilter';
 import { RouteProfile } from './panels/RouteProfile';
 import { LoadingScreen } from './components/LoadingScreen';
+import {
+  resolveInitialView,
+  saveViewToStorage,
+  writeViewToUrl,
+  savePrefs,
+  readPrefs,
+  buildShareUrl,
+  type PersistedView,
+} from '../state/persist';
 import { levelPosOf } from '../state/store';
-import { timeToStepPos } from '../data/windField';
+import { metersToFlightLevel, pressureToAltitude } from '../core/atmos';
+import { timeToStepPos, pressureToLevelPos, sampleWind } from '../data/windField';
 
 export function App() {
   const hostRef = useRef<HTMLDivElement>(null);
@@ -29,6 +39,10 @@ export function App() {
   const [loadProgress, setLoadProgress] = useState(0);
   const [bootDone, setBootDone] = useState(false);
   const cursorRef = useRef<HTMLDivElement>(null);
+  /** 启动阶段的所有请求共用一个 controller，卸载时一并取消 */
+  const abortRef = useRef<AbortController | null>(null);
+  /** 启动失败后点「重试」就 +1，触发启动 effect 重跑 */
+  const [bootAttempt, setBootAttempt] = useState(0);
   // 移动端抽屉的当前标签（桌面端不生效）
   const [mobileTab, setMobileTab] = useState<MobileTab>('result');
   const [cameraHeading, setCameraHeading] = useState(0);
@@ -148,15 +162,28 @@ export function App() {
       try {
         setLoad({ stage: 'static', progress: 0.02 });
 
+        // StrictMode 会把 mount 跑两遍。光靠 cancelled 标志只能挡住
+        // state 写入，请求本身照发——开发环境每次启动都会下载两份 3.3MB
+        // 风场。用 AbortController 真正掐掉前一次的下载。
+        const ctl = new AbortController();
+        abortRef.current = ctl;
+
         // 并行：风场二进制 + 静态地理数据
-        const windPromise = loadWindField('/data/', (loaded, total) => {
-          setLoadProgress(Math.min(0.92, loaded / Math.max(total, 1)) * 0.82);
-          setLoad({ stage: 'wind', progress: Math.min(1, loaded / Math.max(total, 1)) });
-        });
+        const windPromise = loadWindField(
+          '/data/',
+          (loaded, total) => {
+            setLoadProgress(Math.min(0.92, loaded / Math.max(total, 1)) * 0.82);
+            setLoad({ stage: 'wind', progress: Math.min(1, loaded / Math.max(total, 1)) });
+          },
+          ctl.signal,
+          // 首屏优先加载默认层（与 store 的 pressureHpa 初值一致），
+          // 否则默认视图会读到尚未补齐的全 0 层。
+          useStore.getState().pressureHpa,
+        );
 
         const [landRes, apRes, wind] = await Promise.all([
-          fetch('/data/land-50m.json'),
-          fetch('/data/airports.json'),
+          fetch('/data/land-50m.json', { signal: ctl.signal }),
+          fetch('/data/airports.json', { signal: ctl.signal }),
           windPromise,
         ]);
         if (!landRes.ok) throw new Error(`陆地数据 HTTP ${landRes.status}`);
@@ -177,6 +204,18 @@ export function App() {
         await scene.attachWind(wind);
         if (cancelled) return;
 
+        // 首屏只加载了当前层（约 1.17 MB，而非完整 3.34 MB）。
+        // 其余层在后台补齐；每补完一层就通知场景刷新风场纹理，
+        // 这样用户切到该层时不会看到全 0 的空场。
+        if (wind.hydrate) {
+          void wind.hydrate(() => {
+            if (cancelled) return;
+            const st = useStore.getState();
+            if (!st.field) return;
+            scene.setWindFrame(levelPosOf(st.field, st.pressureHpa), timeToStepPos(st.field, st.timeMs));
+          });
+        }
+
         setLoadProgress(1);
         const manifest = {
           version: 1,
@@ -188,12 +227,63 @@ export function App() {
         scene.attachAirports(ap.airports);
         scene.attachAircraft();
 
-        // 默认航线：如果有 JFK/LHR 就用它们
-        const jfk = ap.airports.find((a) => a.iata === 'JFK');
-        const lhr = ap.airports.find((a) => a.iata === 'LHR');
-        if (jfk && lhr) {
-          useStore.getState().setEndpoints(jfk, lhr);
+        // 起降点优先级：URL（分享链接）> localStorage（上次的选择）> JFK→LHR
+        // 用 SFO→NRT 作最后的兜底更利于叙事（这条航线实测能省 21 分钟，
+        // 而 JFK→LHR 在当前风场下经常是 0 收益，首页会显得"什么都没发生"）。
+        const byIata = new Map(ap.airports.map((a) => [a.iata, a]));
+        const saved = resolveInitialView({
+          aircraftId: useStore.getState().aircraftId,
+          mach: useStore.getState().mach,
+          pressureHpa: useStore.getState().pressureHpa,
+        });
+
+        // 机型/马赫/高度也要恢复（否则分享链接只带航线，参数还是自己的）
+        const st = useStore.getState();
+        const ac = saved.aircraftId && saved.aircraftId !== st.aircraftId ? saved.aircraftId : null;
+        if (saved.mach !== st.mach) st.setMach(saved.mach);
+        if (saved.pressureHpa !== st.pressureHpa) st.setPressure(saved.pressureHpa);
+
+        const pickAirport = (code?: string) => (code ? byIata.get(code.toUpperCase()) : undefined);
+        let fromAp = pickAirport(saved.from);
+        let toAp = pickAirport(saved.to);
+        if (!fromAp || !toAp) {
+          const jfk = byIata.get('JFK');
+          const lhr = byIata.get('LHR');
+          const sfo = byIata.get('SFO');
+          const nrt = byIata.get('NRT');
+          if (jfk && lhr) {
+            fromAp = fromAp ?? jfk;
+            toAp = toAp ?? lhr;
+          } else if (sfo && nrt) {
+            fromAp = fromAp ?? sfo;
+            toAp = toAp ?? nrt;
+          }
         }
+        // 起降点设定会触发 recompute。如果此时其余层还没加载，
+        // 而用户选的层恰好不是首屏层，就会算出「全部航段不可行」。
+        // 所以先把其余层补齐（约 2.3 MB，通常 < 1s），再设起降点。
+        if (wind.hydrate) {
+          await wind.hydrate();
+          if (cancelled) return;
+        }
+
+        if (fromAp && toAp) {
+          st.setEndpoints(fromAp, toAp);
+        }
+
+        // 恢复上次的图层可见性与机场开关（纯 UI 偏好，不进 URL）
+        const prefs = readPrefs();
+        if (prefs?.layers) {
+          const cur = useStore.getState().layers;
+          for (const k of Object.keys(cur) as Array<keyof typeof cur>) {
+            const v = prefs.layers[k];
+            if (typeof v === 'boolean' && cur[k] !== v) {
+              useStore.getState().toggleLayer(k);
+            }
+          }
+        }
+        if (prefs?.introDismissed) useStore.getState().dismissIntro();
+        if (ac) useStore.getState().setAircraft(ac);
         setBootDone(true);
       } catch (e) {
         if (cancelled) return;
@@ -204,10 +294,54 @@ export function App() {
 
     return () => {
       cancelled = true;
+      abortRef.current?.abort();
+      abortRef.current = null;
       scene.dispose();
       sceneRef.current = null;
     };
-  }, [setLoad, initData, setHover, setFps]);
+  }, [setLoad, initData, setHover, setFps, bootAttempt]);
+
+  // 暴露 store 供自动化验收 / 线上排障（只读引用，不改变业务行为）
+  useEffect(() => {
+    const w = window as unknown as Record<string, unknown>;
+    w.__aeroStore = useStore;
+    // 排障探针：把采样与风三角挂出来，便于线上/自动化核对
+    w.__aeroSample = (lat: number, lon: number) => {
+      const st = useStore.getState();
+      const f = st.field;
+      if (!f) return null;
+      const lp = pressureToLevelPos(f, st.pressureHpa);
+      const sp = timeToStepPos(f, st.timeMs);
+      const wv = sampleWind(f, lat, lon, { levelPos: lp, stepPos: sp });
+      return { lp, sp, u: wv.u, v: wv.v, speed: wv.speed, tempK: wv.tempK, cat: wv.cat };
+    };
+  }, []);
+
+  // ---------- 视图持久化：URL + localStorage ----------
+  // 拖滑块或换机型时把当前视图写回，这样：
+  //   · 刷新浏览器不会丢掉赛道（localStorage）
+  //   · 复制地址栏就能分享给同事（URL，replaceState 不产生历史记录）
+  useEffect(() => {
+    if (!from || !to || !field) return;
+    // 时效用「相对起报的小时数」而不是绝对毫秒：
+    // 重新烘焙数据后起报时间会变，绝对时间戳会失效。
+    const cycleMs = field.stepTimestamps[0] ?? timeMs;
+    const view: PersistedView = {
+      from: from.iata,
+      to: to.iata,
+      aircraftId: useStore.getState().aircraftId,
+      mach: useStore.getState().mach,
+      pressureHpa,
+      stepHour: (timeMs - cycleMs) / 3_600_000,
+    };
+    saveViewToStorage(view);
+    writeViewToUrl(view);
+  }, [from, to, pressureHpa, timeMs, field]);
+
+  // ---------- 图层偏好持久化 ----------
+  useEffect(() => {
+    savePrefs({ layers, showAirports, introDismissed: !showIntro });
+  }, [layers, showAirports, showIntro]);
 
   // ---------- 风场帧更新 ----------
   useEffect(() => {
@@ -453,7 +587,10 @@ export function App() {
                 FL
               </span>
               <span className="mono" style={{ fontSize: 10.5 }}>
-                {pressureHpa === 200 ? 387 : pressureHpa === 250 ? 340 : 300}
+                {/* 必须与左栏用同一套换算。早前这里是三目硬编码
+                    （387/340/300），而 ControlPanel 用 metersToFlightLevel
+                    算出 387/340/301 —— 同一个状态下两个面板显示不同 FL。 */}
+                {metersToFlightLevel(pressureToAltitude(pressureHpa))}
               </span>
             </span>
             <span className="status-pill mono" style={{ fontSize: 10 }}>
@@ -483,6 +620,25 @@ export function App() {
             <MapToolbar
               cameraHeading={cameraHeading}
               onReset={() => sceneRef.current?.resetView()}
+              onShare={async () => {
+                const st = useStore.getState();
+                if (!st.from || !st.to || !st.field) return;
+                const cycleMs = st.field.stepTimestamps[0] ?? st.timeMs;
+                const url = buildShareUrl({
+                  from: st.from.iata,
+                  to: st.to.iata,
+                  aircraftId: st.aircraftId,
+                  mach: st.mach,
+                  pressureHpa: st.pressureHpa,
+                  stepHour: (st.timeMs - cycleMs) / 3_600_000,
+                });
+                try {
+                  await navigator.clipboard.writeText(url);
+                } catch {
+                  // clipboard 在非安全上下文/无权限时抛错：退回 prompt
+                  window.prompt('复制这个链接：', url);
+                }
+              }}
             />
             <AltitudeLegend />
           </>
@@ -545,6 +701,11 @@ export function App() {
         stage={loading}
         progress={loading.stage === 'ready' ? 1 : loadProgress}
         done={bootDone}
+        onRetry={() => {
+          setBootDone(false);
+          setLoadProgress(0);
+          setBootAttempt((n) => n + 1);
+        }}
       />
     </div>
   );
@@ -554,20 +715,13 @@ export function App() {
 function ProfileDock({ cursorIndex, inline }: { cursorIndex: number | null; inline?: boolean }) {
   const result = useStore((s) => s.result);
   if (!result) return null;
+  // 桌面端的位置交给 CSS：窄桌面（761–1400px）需要把它和湍流面板
+  // 竖向排开，而内联 bottom 会盖过任何 CSS 规则 —— 早前写死 bottom:22
+  // 导致湍流面板与剖面图在 1366×768 上直接重叠 142px。
   return (
     <div
       className={inline ? 'profile-dock profile-dock-inline' : 'profile-dock glass'}
-      style={
-        inline
-          ? undefined
-          : {
-              position: 'absolute',
-              right: 22,
-              bottom: 22,
-              width: 344,
-              overflow: 'hidden',
-            }
-      }
+      style={inline ? undefined : { position: 'absolute', right: 22, width: 344, overflow: 'hidden' }}
     >
       <RouteProfile points={result.optimal.points} cursorIndex={cursorIndex} />
     </div>

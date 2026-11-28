@@ -138,15 +138,31 @@ describe('航班筛选', () => {
     expect(applyFilter(list, F({ bands: [] }))).toHaveLength(5);
   });
 
-  it('高度带边界归属正确', () => {
+  it('高度带边界归属正确（与 altitudeBands 单一来源一致）', () => {
+    // 分带边界统一为 1000 / 3000 / 7000 / 10000 / 12000（6 档）。
+    // 早前这里是 5 档（500/3000/7600/10000），与 aircraftLayer 的配色
+    // 分带不同，同一架飞机在筛选与地图上会被归进不同档。
     expect(altitudeBandOf(0)).toBe('ground');
-    expect(altitudeBandOf(499)).toBe('ground');
-    expect(altitudeBandOf(500)).toBe('low');
+    expect(altitudeBandOf(999)).toBe('ground');
+    expect(altitudeBandOf(1000)).toBe('low');
+    expect(altitudeBandOf(2999)).toBe('low');
     expect(altitudeBandOf(3000)).toBe('climb');
-    expect(altitudeBandOf(7599)).toBe('climb');
-    expect(altitudeBandOf(7600)).toBe('mid');
+    expect(altitudeBandOf(6999)).toBe('climb');
+    expect(altitudeBandOf(7000)).toBe('mid');
+    expect(altitudeBandOf(9999)).toBe('mid');
     expect(altitudeBandOf(10000)).toBe('cruise');
-    expect(altitudeBandOf(13000)).toBe('cruise');
+    expect(altitudeBandOf(11999)).toBe('cruise');
+    expect(altitudeBandOf(12000)).toBe('high');
+    expect(altitudeBandOf(13000)).toBe('high');
+  });
+
+  it('NaN 高度不得落进巡航档', () => {
+    // NaN 与任何数比较都是 false。旧实现会一路落空后 `return 'cruise'`，
+    // 即「未知高度 = 正在巡航」——这与项目在 catLevelOf / clamp 里
+    // 建立的「NaN 不得落到危险/乐观档」原则相反。
+    expect(altitudeBandOf(NaN)).toBe('ground');
+    expect(altitudeBandOf(Infinity)).toBe('ground');
+    expect(altitudeBandOf(-Infinity)).toBe('ground');
   });
 
   it('按航司筛选', () => {
@@ -239,7 +255,7 @@ describe('聚合统计', () => {
 
   it('直方图包含全部高度带（含 0 计数）', () => {
     const h = altitudeHistogram([flight({ altitudeM: 11000 })]);
-    expect(h).toHaveLength(5);
+    expect(h).toHaveLength(6); // 6 档：地面/低空/爬升/中高/巡航/高空
     expect(h.find((x) => x.id === 'cruise')?.count).toBe(1);
     expect(h.find((x) => x.id === 'ground')?.count).toBe(0);
   });

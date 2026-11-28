@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { Airport } from '../../state/store';
 
 type Props = {
@@ -31,6 +31,8 @@ export function AirportPicker({ role, value, airports, onChange }: Props) {
   const [query, setQuery] = useState('');
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
+  // 每个实例独立的 id 前缀，供 aria-controls / aria-activedescendant 引用
+  const listId = useId();
   const wrapRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -104,6 +106,15 @@ export function AirportPicker({ role, value, airports, onChange }: Props) {
         autoComplete="off"
         spellCheck={false}
         aria-label={role === 'from' ? '出发机场' : '到达机场'}
+        /* combobox 语义：只给 listbox/option 而不给 input 上的 combobox 角色，
+           屏幕阅读器不会把"当前高亮第 3 项"读出来 —— 键盘能选但听不到。 */
+        role="combobox"
+        aria-expanded={open}
+        aria-controls={listId}
+        aria-autocomplete="list"
+        aria-activedescendant={
+          open && matches.length > 0 ? `${listId}-opt-${active}` : undefined
+        }
       />
       {value && !open && <div className="airport-meta">{value.city}</div>}
 
@@ -114,10 +125,11 @@ export function AirportPicker({ role, value, airports, onChange }: Props) {
       )}
 
       {open && matches.length > 0 && (
-        <div className="airport-suggest" role="listbox">
+        <div className="airport-suggest" role="listbox" id={listId}>
           {matches.map((a, i) => (
             <button
               key={a.iata}
+              id={`${listId}-opt-${i}`}
               className="airport-option"
               data-active={i === active}
               onMouseEnter={() => setActive(i)}

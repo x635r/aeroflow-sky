@@ -121,9 +121,57 @@ async function buildAirports() {
     pairs.set(key, rec);
   }
 
+  // ---- 数据源补丁 ----
+  //
+  // OpenFlights 的 airports.dat / routes.dat 是**历史快照**（2014 年后
+  // 基本停更）。直接用它会造成两类可见错误：
+  //   · 已关闭的机场仍在库（南苑 2019 关、骆岗 2013 关、泰格尔 2020 关）
+  //   · 新机场完全缺失（大兴 2019、天府 2021、樟宜 T5 在建）
+  // 这里用两张手工维护的表在烘焙期修正，避免运行时再打补丁。
+  const RETIRED_IATA = new Map([
+    ['NAY', '北京南苑，2019 年关闭'],
+    ['HFE', '合肥骆岗，2013 年停用（已被新桥 XFE 取代）'],
+    ['TXL', '柏林泰格尔，2020 年关闭'],
+    ['SXF', '柏林舍讷费尔德，2020 年关闭'],
+    ['LGW2', '占位错误码'],
+  ]);
+
+  // 缺失但重要的机场。坐标取公开数据（度，WGS84）。
+  const SUPPLEMENT = [
+    { iata: 'PKX', icao: 'ZBAD', name: 'Beijing Daxing International Airport', city: 'Beijing', country: 'China', lat: 39.5098, lon: 116.4105, tz: 'Asia/Shanghai' },
+    { iata: 'TFU', icao: 'ZUTF', name: 'Chengdu Tianfu International Airport', city: 'Chengdu', country: 'China', lat: 30.3125, lon: 104.4416, tz: 'Asia/Shanghai' },
+    { iata: 'XSP', icao: 'WSSS', name: 'Seletar Airport', city: 'Singapore', country: 'Singapore', lat: 1.4169, lon: 103.8678, tz: 'Asia/Singapore' },
+  ];
+
   // 只保留连接度靠前的机场，体积可控且覆盖主要枢纽
   const ranked = [...degree.entries()].sort((x, y) => y[1] - x[1]);
   const keep = new Set(ranked.slice(0, 520).map(([iata]) => iata));
+
+  // 剔除已关闭
+  for (const code of RETIRED_IATA.keys()) {
+    if (keep.delete(code)) {
+      console.log(`[bake-data] 剔除已关闭机场 ${code}（${RETIRED_IATA.get(code)}）`);
+    }
+    byIata.delete(code);
+  }
+
+  // 补充缺失机场（连接度记 0，排在列表末尾但不影响搜索/选点）。
+  //
+  // 注意：有些机场在 airports.dat 里**存在**但不在 keep 集合里 ——
+  // 因为 routes.dat 是 2014 年的快照，大兴（2019 开航）没有任何航线记录，
+  // degree=0，被"只保留连接度前 520"的规则筛掉了。
+  // 所以这里不能因为 byIata 已有就跳过，必须显式加进 keep。
+  for (const ap of SUPPLEMENT) {
+    const existing = byIata.get(ap.iata);
+    if (!existing) byIata.set(ap.iata, ap);
+    keep.add(ap.iata);
+    if (!degree.has(ap.iata)) degree.set(ap.iata, 0);
+    console.log(
+      `[bake-data] 补入机场 ${ap.iata} ${existing ? existing.name : ap.name}` +
+        (existing ? '（数据源已有，因无航线记录被筛掉）' : ''),
+    );
+  }
+
 
   const airports = [...keep]
     .map((iata) => {

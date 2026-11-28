@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import { decodeHalf, sampleWind } from '../src/data/windField';
@@ -22,6 +22,21 @@ const field: WindField = {
 const ctx: PlanContext = { field, pressureHpa: 250, stepPos: 0, aircraft: aircraftById('b77w'), mach: 0.84 };
 
 describe('性能', () => {
+  // 预热：不预热的话第一个 it 会测到 JIT 冷启动的耗时
+  // （实测首次采样只有 0.45M/s，预热后 3.3M/s，差 7 倍）。
+  // 之前「单次 DP: 143ms」而「完整对比（4 次）: 85ms」的自相矛盾
+  // 就是这么来的——用冷启动数字做回归基线会得出反直觉结论。
+  beforeAll(() => {
+    const opts = { levelPos: 1, stepPos: 0 };
+    for (let i = 0; i < 30000; i++) {
+      sampleWind(field, -80 + (i % 160), -180 + ((i * 7) % 360), opts);
+    }
+    for (let i = 0; i < 3; i++) {
+      planWindOptimal(ctx, { lat: 40.64, lon: -73.78 }, { lat: 51.47, lon: -0.46 });
+      comparePlans(ctx, { lat: 40.64, lon: -73.78 }, { lat: 51.47, lon: -0.46 });
+    }
+  });
+
   it('sampleWind 吞吐', () => {
     const N = 200000;
     const opts = { levelPos: 1, stepPos: 0 };

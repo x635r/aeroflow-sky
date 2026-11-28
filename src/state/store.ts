@@ -131,6 +131,27 @@ type State = {
   swapEndpoints: () => void;
 };
 
+// 推演是同步的重活（实测单次 comparePlans ≈ 85 ms）。连续拖动马赫/高度
+// 滑块时，每个 onChange 都排一次微任务，微任务会在同一次事件循环里
+// 全部顺序执行 —— 拖 10 步就是 850 ms 的冻结。
+//
+// 这里改成「合并到下一轮宏任务」：新的请求会取消旧的，只跑最后一次。
+// 用一个 module 级 timer 而不是 queueMicrotask，才能真正跨事件循环跳过。
+let recomputeTimer: ReturnType<typeof setTimeout> | null = null;
+
+/**
+ * 安排一次重算。
+ * @param immediate 起降点/机型这类"用户期待立刻看到结果"的操作传 true，
+ *                  用 0ms 尽快执行；滑块拖动传 false，走 90ms 合并窗口。
+ */
+function scheduleRecompute(run: () => void, immediate = false): void {
+  if (recomputeTimer !== null) clearTimeout(recomputeTimer);
+  recomputeTimer = setTimeout(() => {
+    recomputeTimer = null;
+    run();
+  }, immediate ? 0 : 90);
+}
+
 // 未压缩的 compute 放在模块级，避免 store 里塞长函数体
 function computePlan(
   field: WindField,
@@ -208,26 +229,26 @@ export const useStore = create<State>((set, get) => ({
 
   setEndpoints: (from, to) => {
     set({ from, to, planning: true });
-    // 用微任务把重算排到一帧之后，让 React 先把 planning 状态渲染出去。
-    // 这里刻意不用 requestAnimationFrame：在被遮挡/无头的窗格里 Chromium
-    // 会把它节流到几乎不触发，导致重算永远不执行（实测踩过）。
-    queueMicrotask(() => get().recompute());
+    // 起降点变更用户期待立刻看到结果，用 0ms 尽快执行（但仍走宏任务，
+    // 让 React 先把 planning=true 渲染出去，否则同步执行会吞掉加载态）。
+    scheduleRecompute(() => get().recompute(), true);
   },
 
   setAircraft: (id) => {
     const p = aircraftById(id);
     set({ aircraftId: id, mach: p.cruiseMach, cruiseAltM: p.cruiseAltM, planning: true });
-    queueMicrotask(() => get().recompute());
+    scheduleRecompute(() => get().recompute(), true);
   },
 
   setMach: (m) => {
     set({ mach: m, planning: true });
-    queueMicrotask(() => get().recompute());
+    // 滑块：合并 90ms 内的连续拖动，只算最后一次
+    scheduleRecompute(() => get().recompute(), false);
   },
 
   setCruiseAlt: (m) => {
     set({ cruiseAltM: m, planning: true });
-    queueMicrotask(() => get().recompute());
+    scheduleRecompute(() => get().recompute(), false);
   },
 
   setPressure: (hPa) => {
@@ -330,7 +351,7 @@ export const useStore = create<State>((set, get) => ({
   swapEndpoints: () => {
     const { from, to } = get();
     set({ from: to, to: from, planning: true });
-    queueMicrotask(() => get().recompute());
+    scheduleRecompute(() => get().recompute(), true);
   },
 
 }));

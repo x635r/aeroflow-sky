@@ -1,7 +1,8 @@
 import type { Comparison } from '../../sim/routeEngine';
 import { formatHm, msToKmh } from '../../core/atmos';
 import { WIND_RAMP, sampleRamp, toCss } from '../../render/palette';
-import { CAT_AFFECTED_THRESHOLD } from '../../sim/routeEngine';
+import { CAT_FRACTION_WARN, CAT_FRACTION_BAD } from '../../sim/routeEngine';
+import { useStore } from '../../state/store';
 
 type Props = {
   result: Comparison | null;
@@ -26,6 +27,10 @@ function dirLabel(fromLon: number, toLon: number): 'east' | 'west' {
 }
 
 export function ResultPanel({ result, fromCode, toCode }: Props) {
+  // planning 之前是只写不读的死状态：推演要 85 ms（拖滑块时连续多次），
+  // 期间界面完全没有反馈，用户会以为卡住了。
+  const planning = useStore((s) => s.planning);
+
   if (!result) {
     return (
       <div className="panel-right glass-strong">
@@ -76,11 +81,14 @@ export function ResultPanel({ result, fromCode, toCode }: Props) {
         <span className="caps">
           推演结果 · {fromCode} → {toCode}
         </span>
-        <span
-          className="mono"
-          style={{ fontSize: 10, color: 'var(--text-faint)', letterSpacing: '0.02em' }}
-        >
-          {Math.round(optimal.distance / 1000).toLocaleString('en-US')} km
+        <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          {planning && <span className="plan-spinner" aria-hidden />}
+          <span
+            className="mono"
+            style={{ fontSize: 10, color: 'var(--text-faint)', letterSpacing: '0.02em' }}
+          >
+            {Math.round(optimal.distance / 1000).toLocaleString('en-US')} km
+          </span>
         </span>
       </div>
 
@@ -183,9 +191,9 @@ export function ResultPanel({ result, fromCode, toCode }: Props) {
             <span
               className="metric-value"
               data-tone={
-                optimal.catFraction > CAT_AFFECTED_THRESHOLD
+                optimal.catFraction > CAT_FRACTION_BAD
                   ? 'bad'
-                  : optimal.catFraction > CAT_AFFECTED_THRESHOLD * 0.5
+                  : optimal.catFraction > CAT_FRACTION_WARN
                     ? 'warn'
                     : undefined
               }

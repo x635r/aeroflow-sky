@@ -16,7 +16,14 @@
 
 import type { WindField } from '../data/windField';
 import { sampleWind, pressureToLevelPos } from '../data/windField';
-import { aircraftById, type AircraftProfile, solveWindTriangle } from '../core/atmos';
+import {
+  aircraftById,
+  type AircraftProfile,
+  solveWindTriangle,
+  isaTemperature,
+  pressureToAltitude,
+  machToTas,
+} from '../core/atmos';
 import {
   initialBearing,
   toVec3,
@@ -99,7 +106,13 @@ function enrich(
   // 粒子层不是同一层——「同一份数据可以互相对照」这个前提就破了。
   const levelPos = pressureToLevelPos(field, pressureHpa);
   const w = sampleWind(field, base.lat, base.lon, { levelPos, stepPos });
-  const tas = Math.max(base.groundSpeed - w.speed * 0.3, 150);
+  // 真空速不能由地速反推（那等于把要求解的量当成已知量）。
+  // 但真实 ADS-B 不播报机型 → 没有 cruiseMach；这里用当前 ISA 温度
+  // 假定一个典型巡航 Mach（0.80，宽体/窄体商用客机的常见值），
+  // 得到物理上自洽的 TAS，再解风三角。误差主要来自机型未知，
+  // 而不是来自错误的公式。
+  const isaK = isaTemperature(pressureToAltitude(pressureHpa));
+  const tas = machToTas(0.8, isaK);
   const tri = solveWindTriangle(base.track, tas, w);
   return {
     ...base,
@@ -156,36 +169,35 @@ export function simulateFlights(
   for (let i = 0; i < count; i++) {
     const route = DEMO_ROUTES[i % DEMO_ROUTES.length];
     const ac = DEMO_AIRCRAFT[i % DEMO_AIRCRAFT.length];
-    const t = 0.08 + rnd(i, 1) * 0.84;
+    const reverse = i % 3 === 2;
 
-    // 大圆插值到当前位置
+    // 反向航班必须**从对端出发**。
+    // 早前无论方向都按 fromLL→toLL 插值，再把 origin/destination 对调、
+    // 航迹加 180°：结果是一架"从 B 飞往 A"的飞机被放在靠近 A 的地方、
+    // 却朝着 A 飞 —— 几何上它应该在 B 一侧。
+    const start = reverse ? route.toLL : route.fromLL;
+    const end = reverse ? route.fromLL : route.toLL;
+
+    // 与大圆同一条线，但按实际飞行方向取进度
+    const t = 0.08 + rnd(i, 1) * 0.84; // 已飞过的比例
+
     const { toVec3, fromVec3, slerp } = sphere;
-    const p = fromVec3(
-      slerp(
-        toVec3(route.fromLL[0], route.fromLL[1]),
-        toVec3(route.toLL[0], route.toLL[1]),
-        t,
-      ),
-    );
+    const p = fromVec3(slerp(toVec3(start[0], start[1]), toVec3(end[0], end[1]), t));
     const ahead = fromVec3(
-      slerp(
-        toVec3(route.fromLL[0], route.fromLL[1]),
-        toVec3(route.toLL[0], route.toLL[1]),
-        Math.min(1, t + 0.01),
-      ),
+      slerp(toVec3(start[0], start[1]), toVec3(end[0], end[1]), Math.min(1, t + 0.01)),
     );
 
-    const track = initialBearing(p, ahead);
+    const finalTrack = initialBearing(p, ahead);
     const levelPos = pressureToLevelPos(field, pressureHpa);
     const w = sampleWind(field, p.lat, p.lon, { levelPos, stepPos });
+    // ac.cruiseMach 是机型标称值；295 是 11 km 处典型音速。
+    // 更准确的是按当前层的 ISA 温度算，但这里只是演示航班，
+    // 用机型标称 Mach × 该层音速即可（下一步：统一走 machToTas）。
     const tas = ac.cruiseMach * 295;
-    const tri = solveWindTriangle(track, tas, w);
 
-    const reverse = i % 3 === 2;
     const from = reverse ? route.to : route.from;
     const to = reverse ? route.from : route.to;
-    const finalTrack = reverse ? (track + 180) % 360 : track;
-    const tri2 = reverse ? solveWindTriangle(finalTrack, tas, w) : tri;
+    const tri2 = solveWindTriangle(finalTrack, tas, w);
 
     out.push({
       callsign: `${['AAL', 'UAL', 'DAL', 'BAW', 'KLH', 'AFR', 'CPA', 'JAL'][i % 8]}${100 + ((i * 137) % 899)}`,
@@ -278,6 +290,10 @@ export async function fetchLiveFlights(
       flights,
     };
   } catch (e) {
+    // 请求被 abort 说明调用方主动取消（组件卸载 / 发了新请求），
+    // 不是「代理不可用」。必须原样抛出，否则会用模拟数据覆盖掉
+    // 已有的真实快照，还会白跑一遍 simulateFlights。
+    if ((e as Error)?.name === 'AbortError') throw e;
     return {
       source: 'simulated',
       fetchedAt: Date.now(),

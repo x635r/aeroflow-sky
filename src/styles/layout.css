@@ -1380,9 +1380,69 @@ input[type='range']::-moz-range-thumb {
   background: rgba(255, 200, 107, 0.08);
 }
 
-@media (min-width: 761px) and (max-width: 1400px) and (hover: hover) {
+/* ==========================================================================
+   窄桌面（761–1400px）：从「藏掉面板」改为「紧凑重排」
+   --------------------------------------------------------------------------
+   早期这里对 .turb-panel / .ruler-panel / .flight-detail 直接 display:none，
+   理由是放不下。但这三个都是核心功能：
+     · 湍流预警是本产品的四大卖点之一
+     · 测距工具是唯一的量距入口
+     · 航班详情是点选飞机的唯一出口
+   在 1366×768（最常见笔记本）上它们全部消失，用户会以为功能不存在。
+
+   改为紧凑形态：仍然可见，但压缩 padding / 字号 / 内部滚动区，
+   并把右栏的竖向空间重新分配（结果面板让出底部一段给湍流面板）。
+   ========================================================================== */
+@media (min-width: 1181px) and (max-width: 1400px) and (hover: hover) {
+  /* 右栏：结果面板缩短，给下方的湍流面板与剖面图让出空间 */
+  .panel-right {
+    max-height: calc(100vh - 620px);
+    min-height: 180px;
+  }
+
+  /* 竖直排布（自下而上）：时间轴 → 剖面图 → 湍流面板。
+     时间轴高约 100 + 底边 22；剖面图自 132 起、156 高；
+     湍流面板自 296 起、150 高。三者不重叠。 */
+  .profile-dock {
+    right: 14px;
+    width: var(--panel-right-w, 292px);
+    bottom: 132px;
+    max-height: 156px;
+  }
+
   .turb-panel {
-    display: none;
+    display: flex;
+    right: 14px;
+    bottom: 296px;
+    width: var(--panel-right-w, 292px);
+    max-height: 150px;
+  }
+
+  .turb-panel .turb-head {
+    padding: 7px 10px 6px;
+  }
+
+  .turb-panel .turb-body {
+    padding: 6px 10px 7px;
+    font-size: 9.5px;
+  }
+
+  .flight-detail {
+    display: flex;
+    right: 14px;
+    width: var(--panel-right-w, 292px);
+    max-height: calc(100vh - 120px);
+  }
+
+  .ruler-panel {
+    display: block;
+    left: 306px;
+    width: 200px;
+  }
+
+  .ruler-panel .ruler-body {
+    padding: 7px 10px 8px;
+    font-size: 9.5px;
   }
 }
 
@@ -1694,12 +1754,6 @@ input[type='range']::-moz-range-thumb {
   border-top: 1px solid rgba(120, 190, 230, 0.06);
 }
 
-@media (min-width: 761px) and (max-width: 1400px) and (hover: hover) {
-  .flight-detail {
-    display: none;
-  }
-}
-
 /* ==========================================================================
    测距工具
    ========================================================================== */
@@ -1830,12 +1884,6 @@ input[type='range']::-moz-range-thumb {
 .ruler-apply:hover {
   background: rgba(30, 85, 110, 0.6);
   border-color: rgba(53, 208, 245, 0.45);
-}
-
-@media (min-width: 761px) and (max-width: 1400px) and (hover: hover) {
-  .ruler-panel {
-    display: none;
-  }
 }
 
 .ruler-mode {
@@ -2164,6 +2212,15 @@ input[type='range']::-moz-range-thumb {
 /* 矮屏（横屏手机）由 JS 的 240 下限兜住，无需额外规则 */
 
 /* 移动端抽屉内的内联剖面 */
+.profile-dock {
+  /* 桌面默认位置。窄桌面档（见下方两处媒体查询）会覆盖 bottom。 */
+  position: absolute;
+  right: 22px;
+  bottom: 22px;
+  width: 344px;
+  overflow: hidden;
+}
+
 .profile-dock-inline {
   margin-top: 6px;
   border-top: 1px solid var(--line);
@@ -2244,10 +2301,30 @@ input[type='range']::-moz-range-thumb {
     width: 200px;
   }
 
-  /* 湍流面板与剖面图在这一档放不下，收起——数据在「结果」面板里都有 */
-  .turb-panel,
+  /* 湍流面板与剖面图：这一档竖向空间确实紧张，但不能直接藏。
+     「湍流分段详情」和「沿航路剖面」在别处都看不到，
+     藏掉等于这两个功能不存在。改为紧凑形态。
+     剖面 dock 贴右栏底部，湍流面板压在它上方，竖直不重叠。 */
   .profile-dock {
-    display: none !important;
+    display: flex !important;
+    right: 14px;
+    width: var(--panel-right-w, 344px);
+    /* 贴在时间轴上方：时间轴高约 100 + 底边 22 + 间隙 10 */
+    bottom: 132px;
+    max-height: 126px;
+  }
+
+  .turb-panel {
+    display: flex !important;
+    right: 14px;
+    /* 压在剖面图上：132 + 126 + 8 间隙 */
+    bottom: 266px;
+    max-height: 126px;
+  }
+
+  .turb-panel .turb-body {
+    padding: 6px 10px 7px;
+    font-size: 9.5px;
   }
 
   .timebar {
@@ -3389,4 +3466,124 @@ input[type='range']::-moz-range-thumb {
 .rp-warn b {
   color: #ffc86b;
   font-weight: 600;
+}
+
+/* 推演中的小转圈。
+   推演是 85 ms 的同步计算，拖动马赫/高度滑块时会连续触发；
+   没有这个指示，界面看起来就是「点了没反应」。 */
+.plan-spinner {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  border: 1.4px solid rgba(53, 208, 245, 0.25);
+  border-top-color: var(--jet);
+  animation: plan-spin 0.62s linear infinite;
+  flex-shrink: 0;
+}
+
+@keyframes plan-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .plan-spinner {
+    animation-duration: 2.4s;
+  }
+}
+
+/* ==========================================================================
+   崩溃兜底页（ErrorBoundary）
+   ========================================================================== */
+.crash {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: radial-gradient(circle at 50% 30%, #0b1a28 0%, #04070f 70%);
+  z-index: 9999;
+}
+
+.crash-card {
+  max-width: 420px;
+  width: 100%;
+  padding: 26px 24px 20px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 95, 143, 0.22);
+  background: rgba(9, 20, 32, 0.9);
+  box-shadow: 0 18px 60px -20px rgba(0, 0, 0, 0.9);
+  text-align: center;
+}
+
+.crash-mark {
+  color: #ff5f8f;
+  margin-bottom: 10px;
+}
+
+.crash-title {
+  margin: 0 0 8px;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.crash-sub {
+  margin: 0 0 18px;
+  font-size: 11px;
+  line-height: 1.85;
+  color: var(--text-dim);
+}
+
+.crash-actions {
+  display: flex;
+  gap: 8px;
+  justify-content: center;
+  margin-bottom: 14px;
+}
+
+.crash-btn {
+  padding: 8px 14px;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  background: rgba(12, 26, 39, 0.8);
+  color: var(--text-dim);
+  font-size: 11px;
+  cursor: pointer;
+  transition: all 0.16s ease;
+}
+
+.crash-btn:hover {
+  border-color: var(--line-strong);
+  color: var(--text);
+}
+
+.crash-btn-primary {
+  border-color: rgba(53, 208, 245, 0.45);
+  background: rgba(20, 60, 82, 0.6);
+  color: #bdf0ff;
+}
+
+.crash-detail {
+  text-align: left;
+  font-size: 9.5px;
+  color: var(--text-faint);
+}
+
+.crash-detail summary {
+  cursor: pointer;
+  padding: 4px 0;
+}
+
+.crash-detail pre {
+  margin: 6px 0 0;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.4);
+  max-height: 180px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  line-height: 1.6;
 }

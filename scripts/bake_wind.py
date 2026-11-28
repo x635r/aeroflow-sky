@@ -486,23 +486,63 @@ def main() -> int:
     }
 
     digest = hashlib.sha1(data.tobytes()[:200000] + str(header).encode()).hexdigest()[:8]
+
+    # ---- 分层输出 ----
+    #
+    # 单文件 3.34 MB 是首屏最大的单项成本，而首屏只需要「当前层 × 当前时效」
+    # 那一帧（228 KB）。原本打算用 HTTP Range 只取一帧，但实测 Cloudflare
+    # Pages 的静态资源**不支持 Range**（带 Range 仍返回 200 + 全量），
+    # 所以改成分层切分：每层一个文件，前端先加载当前层，其余按需拉取。
+    #
+    # 布局是 step-major，所以每层的数据在全局数组里是不连续的：
+    #   frame index = step * n_levels + level
+    # 需要按层重新 gather 一次。
+    n_levels = len(levels_sorted)
+    n_steps = len(used_hours)
+    frame_elems = n_lat * n_lon * 4
+    flat = data.reshape(n_steps, n_levels, n_lat, n_lon, 4)
+
+    layer_files = []
+    for li, lv in enumerate(levels_sorted):
+        layer_data = np.ascontiguousarray(flat[:, li]).reshape(-1)
+        lheader = dict(header)
+        lheader["levels"] = [header["levels"][li]]
+        lheader["layout"] = "step-major, then lat (asc), then lon (asc), RGBA float16"
+        lheader["subset"] = {"level": lv, "ofLevels": n_levels}
+        lname = f"wind-gfs-{ymd}-{hh:02d}z-{digest}-{lv}hPa.bin"
+        lpath = os.path.join(out_dir, lname)
+        pack_bin(lpath, lheader, layer_data)
+        expected = frame_elems * n_steps * 2
+        actual = os.path.getsize(lpath) - 8 - len(
+            json.dumps(lheader, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        )
+        if actual != expected:
+            raise RuntimeError(f"{lname} 长度不符：期望 {expected} 实得 {actual}")
+        layer_files.append(
+            {"hPa": lv, "file": lname, "bytes": os.path.getsize(lpath), "frames": n_steps}
+        )
+        log(f"  层 {lv} hPa → {lname}  {os.path.getsize(lpath)/1e6:.2f} MB")
+
+    # 仍然写一份完整文件：本地开发 / 离线使用 / 单层解析路径的兜底
     fname = f"wind-gfs-{ymd}-{hh:02d}z-{digest}.bin"
     fpath = os.path.join(out_dir, fname)
-    log(f"写入 {fname} …")
+    log(f"写入完整文件 {fname} …")
     pack_bin(fpath, header, data)
     size_mb = os.path.getsize(fpath) / 1e6
     log(f"完成：{fpath}  {size_mb:.2f} MB  ({data.shape[0]} 像素/步层)")
 
     manifest_path = os.path.join(out_dir, "wind-manifest.json")
     manifest = {
-        "version": 1,
+        "version": 2,
         "file": fname,
         "bytes": os.path.getsize(fpath),
+        # v2：分层文件。前端优先走这里，首屏只拉当前层。
+        "layers": layer_files,
         "header": header,
     }
     with open(manifest_path, "w", encoding="utf-8") as f:
         json.dump(manifest, f, ensure_ascii=False, indent=1)
-    log(f"清单：{manifest_path}")
+    log(f"清单：{manifest_path}（{len(layer_files)} 个分层文件）")
     return 0
 
 

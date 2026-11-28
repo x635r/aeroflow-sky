@@ -71,6 +71,8 @@ export class GlobeScene {
   private clock = new THREE.Clock();
   private raf = 0;
   private running = false;
+  /** 用户偏好减弱动效：粒子平流降到 1/8、星空停转 */
+  private reducedMotion = false;
 
   private fpsAccum = 0;
   private fpsFrames = 0;
@@ -107,6 +109,12 @@ export class GlobeScene {
 
     // 设备分级：决定像素比、粒子数、拖尾分辨率与装饰层
     this.profile = detectDevice();
+    // prefers-reduced-motion：整站主体是持续流动的粒子，对前庭功能障碍
+    // 用户是长期眩晕源。这里不彻底关掉（关了就完全看不到急流），
+    // 而是把模拟速度降到 1/8，保留信息量、去掉"高速扑面"的观感。
+    this.reducedMotion =
+      typeof window !== 'undefined' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     this.quality = this.profile.tier === 'low' ? 'medium' : 'high';
 
     this.renderer = new THREE.WebGLRenderer({
@@ -173,7 +181,7 @@ export class GlobeScene {
         if (this.jet && this.windTex) {
           this.jet.update(dt, this.windTex.texture, false);
         }
-        if (this.starfield) this.starfield.rotation.y += dt * 0.0022;
+        if (this.starfield && !this.reducedMotion) this.starfield.rotation.y += dt * 0.0022;
       }
       this.controls.update();
       this.renderer.render(this.scene, this.camera);
@@ -294,6 +302,8 @@ export class GlobeScene {
 
     this.jet = new JetParticles(this.renderer, this.windTex.texture, this.profile);
     this.jet.group.visible = this.visibleLayers.jet;
+    // 粒子速度跟着 prefers-reduced-motion 走（1/8 速）
+    this.applyMotionPreference();
     this.scene.add(this.jet.group);
   }
 
@@ -394,6 +404,15 @@ export class GlobeScene {
 
   setJetParams(p: Partial<JetParams>): void {
     this.jet?.applyParams(p);
+  }
+
+  /**
+   * 应用/prefers-reduced-motion 的降速。
+   * 在 attachWind 之后调用（此时 jet 已存在）。
+   */
+  applyMotionPreference(): void {
+    if (!this.jet) return;
+    this.jet.applyParams({ speedMultiplier: this.reducedMotion ? 2000 : 16000 });
   }
 
   setLayerVisibility(
@@ -734,7 +753,7 @@ export class GlobeScene {
 
     if (this.starfield) {
       // 星空缓慢自转，强化「在轨观察」的感觉
-      this.starfield.rotation.y += dt * 0.0022;
+      if (!this.reducedMotion) this.starfield.rotation.y += dt * 0.0022;
     }
 
     // 机场点大小随相机距离自适应，缩放到近处不会糊成一片

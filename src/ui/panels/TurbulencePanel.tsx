@@ -120,8 +120,11 @@ export function TurbulencePanel() {
             <dd>{data.hotspots.length}</dd>
           </div>
           <div>
-            <dt>层间切变</dt>
-            <dd>{field ? `${field.levels.length} 层` : '—'}</dd>
+            <dt>风场层次</dt>
+            {/* 之前这一格的标签写的是「层间切变」但值是层数，
+                单位完全不同（切变是 m/s/m）。要么给真值要么改标签——
+                这里改标签，因为真正的层间切变已在烘焙时算进 CAT 指数了。 */}
+            <dd>{field ? `${field.levels.length} 层 · ${field.steps.length} 时效` : '—'}</dd>
           </div>
         </div>
 

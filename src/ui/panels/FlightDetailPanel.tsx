@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 import { useStore } from '../../state/store';
 import { msToKmh } from '../../core/atmos';
 import { typeLabel } from '../../data/liveFlights';
+import { catToRampT } from '../../sim/routeEngine';
 import { CAT_RAMP, WIND_RAMP, sampleRamp, toCss } from '../../render/palette';
 import { timeToStepPos, pressureToLevelPos, sampleWind } from '../../data/windField';
 import { solveWindTriangle, machToTas, aircraftById } from '../../core/atmos';
@@ -52,7 +53,7 @@ export function FlightDetailPanel() {
   const windKmh = derived ? msToKmh(derived.wind.speed) : 0;
   const along = derived ? -derived.tri.headwindComponent : flight.windAlong;
   const isTail = along > 0;
-  const catColor = toCss(sampleRamp(CAT_RAMP, Math.min(1, Math.max(0, (flight.cat - 0.2) / 0.65))));
+  const catColor = toCss(sampleRamp(CAT_RAMP, catToRampT(flight.cat)));
   const speedColor = toCss(sampleRamp(WIND_RAMP, Math.min(1, (derived?.wind.speed ?? 0) / 110)));
 
   // ADS-B 源不提供起降机场，用 '—' 占位；只有两端都有才显示航线行
