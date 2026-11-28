@@ -17,16 +17,47 @@ GPU 粒子显示急流、沿航路用地速积分求"借风最快路线"、给�
 
 ## 1. 快速复现（约 3 分钟，无需联网）
 
+### 方式 A：从 git 克隆
+
 ```bash
-git clone <repo> && cd aeroflow-sky
+git clone https://github.com/x635r/aeroflow-sky.git && cd aeroflow-sky
 npm ci                 # 依赖已锁定，见 package-lock.json
 npm run typecheck      # 期望：0 错误
-npm test               # 期望：212 passed，11 文件
-npm run build          # 期望：成功，首屏 JS gzip ≈ 240 kB
+npm test               # 期望：223 passed，12 文件
+npm run build          # 期望：成功，首屏 JS gzip ≈ 250 kB
 npm run dev            # http://127.0.0.1:5183
 ```
 
+### 方式 B：离线审计包（推荐，可校验完整性）
+
+```bash
+# 拿到 aeroflow-sky-audit-<commit>-<date>.tar.gz + .sha256 + -MANIFEST.txt
+sha256sum -c aeroflow-sky-audit-*.tar.gz.sha256     # 先验包体完整性
+
+tar xzf aeroflow-sky-audit-*.tar.gz
+cd aeroflow-sky-audit-*/
+
+# 逐文件核对（清单里每个文件都有 sha256）
+sha256sum -c <(...)     # 或手工比对 -MANIFEST.txt
+
+npm ci && npm run typecheck && npm test && npm run build
+```
+
+自行制作审计包：
+
+```bash
+bash scripts/make-audit-bundle.sh       # 输出到 artifacts/
+```
+
+包内 90 个文件、约 6.0 MB（含 3.34 MB 风场数据），
+**不含 `node_modules` / `dist` / `.cache` / 任何临时文件**
+（用 `git archive` 生成，天然只含已提交内容）。
+
 `public/data/` 里已包含烘焙好的风场与地理数据，**不需要联网或重新烘焙**。
+
+> 已实测：解压到干净目录后 `tsc` 0 错误、223 测试全绿、
+> 构建产物 hash 与主仓库一致（`index-BX-SbocP.js` / `three-CQEbvvV8.js`），
+> 即构建可复现。
 
 ### 只想验证数学、不想起服务
 
