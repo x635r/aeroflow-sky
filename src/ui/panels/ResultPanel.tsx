@@ -3,6 +3,7 @@ import { formatHm, msToKmh } from '../../core/atmos';
 import { WIND_RAMP, sampleRamp, toCss } from '../../render/palette';
 import { CAT_FRACTION_WARN, CAT_FRACTION_BAD } from '../../sim/routeEngine';
 import { useStore } from '../../state/store';
+import { systemForRoute, nearestOceanicTrack } from '../../data/oceanicTracks';
 
 type Props = {
   result: Comparison | null;
@@ -210,6 +211,74 @@ export function ResultPanel({ result, fromCode, toCode }: Props) {
             </span>
           </div>
         </div>
+
+        <OtsCompareBlock result={result} fromCode={fromCode} toCode={toCode} />
+      </div>
+    </div>
+  );
+}
+
+/* ==========================================================================
+   与官方洋区航路走廊对照
+   --------------------------------------------------------------------------
+   目的不是"复刻今天的航路"（NAT/PACOTS 每日发布，没有稳定公开 API），
+   而是给推演结果一个参照系：我们算出的最优路线落在官方走廊的哪一侧、
+   偏北还是偏南多少度。UI 必须如实标注这是结构参照。
+   ========================================================================== */
+function OtsCompareBlock({
+  result,
+  fromCode,
+  toCode,
+}: {
+  result: Comparison;
+  fromCode: string;
+  toCode: string;
+}) {
+  const airportsByIata = useStore((s) => s.airportsByIata);
+  const from = airportsByIata.get(fromCode);
+  const to = airportsByIata.get(toCode);
+  if (!from || !to) return null;
+
+  const system = systemForRoute(from, to);
+  if (!system) return null;
+
+  const match = nearestOceanicTrack(system, from, to);
+  if (!match) return null;
+
+  // 推演航线的中点纬度
+  const pts = result.optimal.points;
+  const mid = pts[Math.floor(pts.length / 2)];
+  const latDiff = mid.lat - match.midpoint.lat;
+
+  const tone = Math.abs(latDiff) < 3 ? 'good' : Math.abs(latDiff) < 8 ? 'warn' : undefined;
+
+  return (
+    <div className="ots-block">
+      <div className="ots-head">
+        <span className="caps" style={{ fontSize: 8.5 }}>洋区航路对照</span>
+        <span className="ots-sys mono">{system.id}</span>
+      </div>
+      <div className="ots-row">
+        <span className="ots-label">走廊航路</span>
+        <span className="mono">
+          {system.id}-{match.track.name}
+          <small style={{ marginLeft: 5, color: 'var(--text-faint)' }}>
+            {match.track.direction === 'east' ? '东行' : '西行'}
+          </small>
+        </span>
+      </div>
+      <div className="ots-row">
+        <span className="ots-label">偏离走廊纬向</span>
+        <span className="mono" data-tone={tone}>
+          {latDiff >= 0 ? '偏北 ' : '偏南 '}
+          {Math.abs(latDiff).toFixed(1)}°
+        </span>
+      </div>
+      <div className="ots-note">
+        走廊参照点 {match.midpoint.id}（{match.midpoint.lat.toFixed(0)}°N）
+        · 推演航路中点 {mid.lat.toFixed(1)}°N。
+        <br />
+        {system.note}
       </div>
     </div>
   );

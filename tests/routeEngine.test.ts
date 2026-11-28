@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -370,6 +370,14 @@ describe('合成风场：急流借风能力', () => {
 });
 
 describe('性能', () => {
+  // 预热：planWindOptimal 首次调用含 JIT 编译，实测未预热时 450ms，
+  // 预热后 60-70ms。用冷启动数字做回归基线会把“机器刚启动”当成性能回归。
+  beforeAll(() => {
+    const jfk = { lat: 40.64, lon: -73.78 };
+    const lhr = { lat: 51.47, lon: -0.46 };
+    for (let i = 0; i < 3; i++) planWindOptimal(ctx, jfk, lhr);
+  });
+
   it('单次借风推演在 400ms 内完成', () => {
     const jfk = { lat: 40.64, lon: -73.78 };
     const lhr = { lat: 51.47, lon: -0.46 };

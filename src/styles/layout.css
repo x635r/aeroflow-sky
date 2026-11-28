@@ -3587,3 +3587,194 @@ input[type='range']::-moz-range-thumb {
   word-break: break-word;
   line-height: 1.6;
 }
+
+/* ==========================================================================
+   机场实时天气（METAR / TAF）
+   ========================================================================== */
+.ab-wx {
+  border-top: 1px solid var(--line);
+  padding: 10px 13px 11px;
+}
+
+.ab-wx-loading,
+.ab-wx-empty {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.ab-wx-hint {
+  font-size: 9.5px;
+  color: var(--text-faint);
+  line-height: 1.6;
+}
+
+.ab-wx-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.ab-wx-cat {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  padding: 2px 6px;
+  border-radius: 4px;
+  border: 1px solid;
+}
+
+.ab-wx-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 7px 10px;
+}
+
+.ab-wx-grid dt {
+  font-size: 8px;
+  color: var(--text-faint);
+  letter-spacing: 0.05em;
+  margin-bottom: 2px;
+}
+
+.ab-wx-grid dd {
+  font-size: 11px;
+  color: var(--text);
+  margin: 0;
+}
+
+.ab-wx-compare {
+  margin-top: 10px;
+  padding: 8px 9px;
+  border-radius: 6px;
+  background: rgba(53, 208, 245, 0.045);
+  border: 1px solid rgba(53, 208, 245, 0.14);
+}
+
+.ab-wx-compare-row {
+  display: flex;
+  gap: 14px;
+  margin: 5px 0 4px;
+  font-size: 10px;
+  color: var(--text-dim);
+}
+
+.ab-wx-compare-row b {
+  margin-left: 5px;
+  font-family: var(--font-mono);
+}
+
+.ab-wx-ok {
+  color: var(--safe, #5ee7c4);
+}
+
+.ab-wx-bad {
+  color: #ff9f6b;
+}
+
+.ab-wx-compare-note {
+  font-size: 8.5px;
+  line-height: 1.6;
+  color: var(--text-faint);
+}
+
+.ab-wx-toggle {
+  width: 100%;
+  margin-top: 9px;
+  padding: 5px 0;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: rgba(12, 26, 39, 0.6);
+  color: var(--text-dim);
+  font-size: 9px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.ab-wx-toggle:hover {
+  border-color: var(--line-strong);
+  color: var(--text);
+}
+
+.ab-wx-raw {
+  margin-top: 8px;
+}
+
+.ab-wx-raw-label {
+  font-size: 8px;
+  color: var(--text-faint);
+  margin-bottom: 3px;
+}
+
+.ab-wx-raw pre {
+  margin: 0;
+  padding: 7px 8px;
+  border-radius: 5px;
+  background: rgba(0, 0, 0, 0.35);
+  font-size: 8.5px;
+  line-height: 1.6;
+  color: var(--text-dim);
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+/* ==========================================================================
+   洋区航路对照（OTS）
+   ========================================================================== */
+.ots-block {
+  margin-top: 10px;
+  padding: 9px 11px 10px;
+  border-radius: 7px;
+  background: rgba(127, 240, 210, 0.04);
+  border: 1px solid rgba(127, 240, 210, 0.15);
+}
+
+.ots-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 7px;
+}
+
+.ots-sys {
+  font-size: 8.5px;
+  letter-spacing: 0.08em;
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: rgba(127, 240, 210, 0.12);
+  color: #7ff0d2;
+}
+
+.ots-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  font-size: 10px;
+  padding: 2px 0;
+}
+
+.ots-label {
+  color: var(--text-faint);
+  font-size: 9px;
+}
+
+.ots-row [data-tone='good'] {
+  color: var(--safe, #5ee7c4);
+}
+
+.ots-row [data-tone='warn'] {
+  color: #f5d95a;
+}
+
+.ots-note {
+  margin-top: 6px;
+  font-size: 8.5px;
+  line-height: 1.65;
+  color: var(--text-faint);
+}
+
+.ab-wx-neutral {
+  color: var(--text) !important;
+}

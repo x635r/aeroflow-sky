@@ -3,6 +3,16 @@ import { useStore, type Airport } from '../../state/store';
 import { greatCircleDistance, initialBearing } from '../../core/geo';
 import { flagEmoji } from '../../data/airlines';
 import { CITY_ZH, AIRPORT_ZH } from '../../data/airportNamesZh';
+import {
+  fetchAirportWeather,
+  flightCategory,
+  CATEGORY_COLOR,
+  ktToMs,
+  metarWindUV,
+  type AirportWeather,
+} from '../../data/weather';
+import { pressureToLevelPos, sampleWind } from '../../data/windField';
+import { timeToStepPos } from '../../data/windField';
 
 /**
  * 机场看板
@@ -45,6 +55,8 @@ export function AirportBoard({ iata }: { iata: string }) {
 
   const [routes, setRoutes] = useState<RawRoute[] | null>(null);
   const [loading, setLoading] = useState(false);
+  const [weather, setWeather] = useState<AirportWeather | null>(null);
+  const [wxLoading, setWxLoading] = useState(false);
 
   // 航线数据只在首次打开时拉一次（37KB，全局共享）
   useEffect(() => {
@@ -66,6 +78,42 @@ export function AirportBoard({ iata }: { iata: string }) {
       cancelled = true;
     };
   }, [routes]);
+
+  // 当前机场的 METAR / TAF。切换机场时重新拉，旧请求丢弃。
+  useEffect(() => {
+    const icao = airport?.icao;
+    if (!icao) {
+      setWeather(null);
+      return;
+    }
+    let cancelled = false;
+    const ctl = new AbortController();
+    setWxLoading(true);
+    setWeather(null);
+
+    fetchAirportWeather(icao, ctl.signal)
+      .then((w) => {
+        if (!cancelled) setWeather(w);
+      })
+      .catch((e) => {
+        if (cancelled || (e as Error)?.name === 'AbortError') return;
+        setWeather({
+          icao,
+          metar: null,
+          taf: null,
+          fetchedAt: Date.now(),
+          error: (e as Error).message,
+        });
+      })
+      .finally(() => {
+        if (!cancelled) setWxLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+      ctl.abort();
+    };
+  }, [airport?.icao]);
 
   const rows = useMemo<RouteRow[]>(() => {
     if (!airport || !routes) return [];
@@ -165,6 +213,15 @@ export function AirportBoard({ iata }: { iata: string }) {
         </div>
       </div>
 
+      {/* ---- 实时天气：METAR / TAF ---- */}
+      <AirportWeatherBlock
+        weather={weather}
+        loading={wxLoading}
+        icao={airport.icao}
+        lat={airport.lat}
+        lon={airport.lon}
+      />
+
       {/* 快速设为起降点 */}
       <div className="ab-actions">
         <button
@@ -234,6 +291,176 @@ export function AirportBoard({ iata }: { iata: string }) {
       )}
 
       {loading && <div className="ab-loading">载入航线数据…</div>}
+    </div>
+  );
+}
+
+/* ==========================================================================
+   实时天气块：METAR / TAF
+   --------------------------------------------------------------------------
+   这是本站相对普通航班追踪站的差异化能力：METAR 里的风是**实测**，
+   而页面主体用的是 GFS **预报**。把两者并排放，用户能直接看到
+   「这个点的预报靠不靠谱」——这也是气象产品建立信任的关键。
+   ========================================================================== */
+function AirportWeatherBlock({
+  weather,
+  loading,
+  icao,
+  lat,
+  lon,
+}: {
+  weather: AirportWeather | null;
+  loading: boolean;
+  icao: string;
+  lat: number;
+  lon: number;
+}) {
+  const pressureHpa = useStore((s) => s.pressureHpa);
+  const timeMs = useStore((s) => s.timeMs);
+  const field = useStore((s) => s.field);
+  const [showRaw, setShowRaw] = useState(false);
+
+  if (loading) {
+    return (
+      <div className="ab-wx ab-wx-loading">
+        <span className="caps" style={{ fontSize: 8.5 }}>实时天气</span>
+        <span className="ab-wx-hint">正在拉取 {icao} 的 METAR / TAF…</span>
+      </div>
+    );
+  }
+
+  if (!weather || (!weather.metar && !weather.taf)) {
+    return (
+      <div className="ab-wx ab-wx-empty">
+        <span className="caps" style={{ fontSize: 8.5 }}>实时天气</span>
+        <span className="ab-wx-hint">
+          {weather?.error ? `不可用：${weather.error}` : '该机场暂无 METAR / TAF 数据'}
+        </span>
+      </div>
+    );
+  }
+
+  const m = weather.metar;
+  const cat = m ? flightCategory(m.rawOb) : 'unknown';
+  const catColor = CATEGORY_COLOR[cat];
+
+  // 与 GFS 预报场对照：同一坐标、同一层/时效下的风
+  let forecast: { speed: number; direction: number } | null = null;
+  if (field) {
+    const w = sampleWind(field, lat, lon, {
+      levelPos: pressureToLevelPos(field, pressureHpa),
+      stepPos: timeToStepPos(field, timeMs),
+    });
+    forecast = { speed: w.speed, direction: w.direction };
+  }
+
+  const metarUV = m ? metarWindUV(m) : null;
+  // 仅用于在说明里给出"层差量级"，不作为警示
+  let dirDiff: number | null = null;
+  if (m && forecast && m.wdir != null) {
+    dirDiff = m.wdir - forecast.direction;
+    while (dirDiff > 180) dirDiff -= 360;
+    while (dirDiff < -180) dirDiff += 360;
+  }
+
+  return (
+    <div className="ab-wx">
+      <div className="ab-wx-head">
+        <span className="caps" style={{ fontSize: 8.5 }}>实时天气</span>
+        <span
+          className="ab-wx-cat"
+          style={{ color: catColor, borderColor: `${catColor}55`, background: `${catColor}14` }}
+          title="按云底高与能见度判定的飞行类别"
+        >
+          {cat === 'unknown' ? '—' : cat}
+        </span>
+      </div>
+
+      {m && (
+        <div className="ab-wx-grid">
+          <div>
+            <dt>地面风</dt>
+            <dd className="mono">
+              {m.wdir == null ? 'VRB' : `${String(Math.round(m.wdir)).padStart(3, '0')}°`}
+              {' / '}
+              {m.wspd == null ? '—' : `${Math.round(m.wspd)}kt`}
+              {m.wgst ? ` G${Math.round(m.wgst)}` : ''}
+            </dd>
+          </div>
+          <div>
+            <dt>温度</dt>
+            <dd className="mono">
+              {m.temp == null ? '—' : `${m.temp.toFixed(1)}°C`}
+              {m.dewp != null && (
+                <small style={{ display: 'block', fontSize: 8, color: 'var(--text-faint)' }}>
+                  露点 {m.dewp.toFixed(1)}°
+                </small>
+              )}
+            </dd>
+          </div>
+          <div>
+            <dt>修正海压</dt>
+            <dd className="mono">{m.altim == null ? '—' : `${m.altim.toFixed(1)} hPa`}</dd>
+          </div>
+          <div>
+            <dt>能见度</dt>
+            <dd className="mono">{m.visib ?? '—'}{m.wxString ? ` · ${m.wxString}` : ''}</dd>
+          </div>
+        </div>
+      )}
+
+      {/* METAR 地面风 与 高空预报风 并列。
+          不能做数值相减：METAR 是地面 10 m 风，页面预报是 250 hPa
+          （约 10.4 km）风，两者本来就不可比。早前这里显示「风速差 -30 m/s」
+          并标红，等于把正常的垂直切变报成了"预报严重偏差"。
+          正确的表达是并列展示 + 说清层差。 */}
+      {metarUV && forecast && (
+        <div className="ab-wx-compare">
+          <span className="caps" style={{ fontSize: 8 }}>地面实测 vs {pressureHpa} hPa 预报</span>
+          <div className="ab-wx-compare-row">
+            <span>
+              地面风
+              <b className="ab-wx-neutral">
+                {m!.wspd == null ? '—' : `${ktToMs(m!.wspd).toFixed(1)} m/s`}
+                {m!.wdir != null && <small> / {Math.round(m!.wdir)}°</small>}
+              </b>
+            </span>
+            <span>
+              {pressureHpa} hPa
+              <b className="ab-wx-neutral">
+                {forecast.speed.toFixed(1)} m/s
+                <small> / {Math.round(forecast.direction)}°</small>
+              </b>
+            </span>
+          </div>
+          <div className="ab-wx-compare-note">
+            两者相差 {Math.abs((m!.wspd ? ktToMs(m!.wspd) : 0) - forecast.speed).toFixed(1)} m/s、
+            {Math.abs(dirDiff ?? 0).toFixed(0)}°，属正常<b>垂直风切变</b>（地面到 10 km 高度差），
+            不代表预报偏差。真正的同高度对照需要探空（RAOB），本站暂无该数据。
+          </div>
+        </div>
+      )}
+
+      <button className="ab-wx-toggle" onClick={() => setShowRaw((v) => !v)} type="button">
+        {showRaw ? '收起原始报文' : '原始报文 (METAR / TAF)'}
+      </button>
+
+      {showRaw && (
+        <div className="ab-wx-raw">
+          {m && (
+            <>
+              <div className="ab-wx-raw-label caps">METAR</div>
+              <pre className="mono">{m.rawOb}</pre>
+            </>
+          )}
+          {weather.taf && (
+            <>
+              <div className="ab-wx-raw-label caps" style={{ marginTop: 8 }}>TAF</div>
+              <pre className="mono">{weather.taf.rawTAF}</pre>
+            </>
+          )}
+        </div>
+      )}
     </div>
   );
 }
