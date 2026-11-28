@@ -31,7 +31,8 @@ npm run dev            # http://127.0.0.1:5183
 ### 方式 B：离线审计包（推荐，可校验完整性）
 
 ```bash
-# 拿到 aeroflow-sky-audit-<commit>-<date>.tar.gz + .sha256 + -MANIFEST.txt
+# 最新审计快照：https://github.com/x635r/aeroflow-sky/releases
+# 下载三个附件：.tar.gz + .tar.gz.sha256 + -MANIFEST.txt
 sha256sum -c aeroflow-sky-audit-*.tar.gz.sha256     # 先验包体完整性
 
 tar xzf aeroflow-sky-audit-*.tar.gz
