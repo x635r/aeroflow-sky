@@ -5,13 +5,17 @@
 同一个机型、同一条航线，为什么向东飞只要 5 小时 22 分，向西飞却要 6 小时 32 分？
 这个工具用 NOAA GFS 的真实高空风场把答案画出来。
 
+> **给审计者的入口**：[AUDIT.md](AUDIT.md) 是审计指南（可复现步骤、
+> 关键不变量、已知缺陷清单）；[DATA.md](DATA.md) 是数据来源、许可与已知偏差。
+> 这两份文档假设你在挑错，不假设你在学习使用。
+
 ---
 
 ## 它做什么
 
 | 能力 | 实现 |
 | --- | --- |
-| 高空急流粒子流 | 512² 粒子在 GPU 上 ping-pong 平流，经纬空间累积拖尾后贴回球面 |
+| 高空急流粒子流 | 192²–512² 粒子（按设备分级）在 GPU 上 ping-pong 平流，经纬空间累积拖尾后贴回球面 |
 | 借风 vs 大圆 | 沿大圆展开横向走廊做动态规划，用真实风场求地速积分最小化总时间 |
 | 顺逆风反差 | 同一航线双向求解，直接给出地速、时长与差值 |
 | 晴空湍流预警 | Ellrod TI1 = 水平变形 × 垂直风切变，烘焙进数据通道 |
@@ -21,6 +25,9 @@
 | **航班详情面板** | 点选任意航班查看机型、遥测，并用当前风场重解风三角（真空速 vs 地速对比） |
 | **大圆测距工具** | 两点测距，同时给出大圆、恒向线、初始方位、最大纬度偏移 |
 | **恒向线对照** | 完整 Mercator 恒向线实现，作为「为什么不走等角航线」的量化反例 |
+| **洋区航路对照** | 内置 NAT / PACOTS 走廊结构，给出推演航线相对官方航路的纬向偏离 |
+| **机场实时天气** | METAR / TAF（按需单机场查询），含飞行类别、地面风与原始报文 |
+| **分享与留存** | URL 深链接（起降点/机型/高度层/时效）+ localStorage 记忆图层偏好 |
 
 ## 快速开始
 
@@ -163,16 +170,31 @@ curl "https://aeroflow-sky.pages.dev/api/flights?debug=1"
 ## 测试
 
 ```bash
-npm test          # 98 项：手性、大圆、恒向线、风三角、采样、DP、CAT、性能
+npm test          # 223 项 / 12 文件
 npm run typecheck
 npm run build
 ```
 
-测试使用 `public/data/` 中的真实烘焙数据，不是 mock。三个测试文件分工：
+测试使用 `public/data/` 中的真实烘焙数据，不是 mock。主要分工：
 
-- `coordinateHandedness.test.ts`（13 项）—— 坐标系手性：东在右、北在上、切平面基正交
-- `routeEngine.test.ts`（33 项）—— 推演逻辑：航线合理性、双向对比、合成急流绕飞
-- `dataQuality.test.ts`（46 项）—— 数据正确性：上表每一条缺陷的回归保护
+| 文件 | 项数 | 覆盖 |
+| --- | --- | --- |
+| `numericalAudit.test.ts` | 51 | 对照公开权威值（ICAO 大气表、WGS84 测地学、航线距离表） |
+| `dataQuality.test.ts` | 46 | 数据正确性 + 历史缺陷的回归保护 |
+| `routeEngine.test.ts` | 33 | 推演逻辑：航线合理性、双向对比、合成急流绕飞 |
+| `flightFilter.test.ts` | 28 | 航班筛选、高度分带、聚合统计 |
+| `extremeWinds.test.ts` | 14 | 不可行航段、分量分解、几何保真 |
+| `coordinateHandedness.test.ts` | 13 | 坐标系手性：东在右、北在上、切平面基正交 |
+| `oceanicTracks.test.ts` | 12 | 洋区系统判定（8 条航线 × 含跨极/南半球/内陆反例 + 4 个航路匹配） |
+| `documentedInvariants.test.ts` | 11 | **兜住 AUDIT.md 承诺的每一条不变量** |
+| `dpQuality.test.ts` | 3 | DP 质量（75 个组合零违反） |
+| `performance.test.ts` | 3 | 吞吐与推演耗时（含 JIT 预热） |
+| `windFieldIntegrity.test.ts` | 3 | 风场文件完整性与极点不变量 |
+| `audit-probe.test.ts` | 6 | ⚠ **只打印不断言**，见 AUDIT.md §5.1 |
+
+> 注意：`audit-probe.test.ts` 的 6 个用例没有 `expect()`，它们计入"223 passed"
+> 但不产生任何保护。实际生效的断言约 217 个。这是已知债务，在 AUDIT.md 里
+> 明确记录，不打算含糊过去。
 
 ## 已知限制
 
