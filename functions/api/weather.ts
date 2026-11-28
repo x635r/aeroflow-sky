@@ -73,10 +73,18 @@ export const onRequestGet = async (context: {
 
   const maxAge = kind === 'taf' ? CACHE_TAF : CACHE_METAR;
 
-  // 缓存键必须是真正的 Request 对象。
-  // 早期传的是普通字符串 URL，Pages 的 Cache API 对它 match/put 都会
-  // 静默失败（不报错，只是永远 miss）——实测连打 6 次耗时都在 0.9s，
-  // 与直连上游 1.0s 无差别，说明每次都回溯了上游。
+  // 缓存键必须是真正的 Request 对象（字符串 key 会静默 miss）。
+  //
+  // ⚠ 实测结论：这套 caches API 在**本地 wrangler** 下有效
+  //   （连打 6 次 TAF：首次 5.17s，之后 0.010–0.014s），
+  //   但在 Cloudflare Pages 线上环境**不生效**——同一个 LAX colo
+  //   连打 6 次仍是 ~1.0s，与直连上游 1.0s 无差别。
+  //   也试过 fetch 的 cf.cacheTtl / cacheEverything，同样无效
+  //   （Function 包装后的 Response 不进入 CDN 缓存）。
+  //
+  // 所以边缘缓存只是"尽力而为"：命中就快，没命中也不会错。
+  // 真正兜住调用量的是客户端那层 10 分钟去重缓存（见 weather.ts），
+  // 以及「一次只查一个机场」的接口约束。
   const cacheKey = new Request(
     `https://aeroflow.internal/weather/${kind}/${ids[0]}`,
     { method: 'GET' },
